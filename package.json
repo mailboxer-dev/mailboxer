@@ -11,8 +11,6 @@
     "start": "npm run dev",
     "deploy": "wrangler deploy",
     "deploy:dry": "wrangler deploy --dry-run",
-    "monitor:deploy": "wrangler deploy -c monitor/wrangler.jsonc",
-    "monitor:dev": "wrangler dev -c monitor/wrangler.jsonc --test-scheduled",
     "cf-typegen": "wrangler types",
     "type-check": "tsc --noEmit",
     "test": "vitest run",

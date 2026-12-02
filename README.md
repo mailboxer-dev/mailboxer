@@ -193,5 +193,3 @@ Workers Observability (logs and traces) is enabled in `wrangler.jsonc`. On top o
   ```
 
 - **Readiness probe** at `GET /health/ready`: checks that `OAUTH_KV` answers and that the encryption key is configured, and returns HTTP 503 otherwise. `GET /health` stays a plain liveness check.
-
-[`monitor/`](./monitor/README.md) contains a separate scheduled Worker that checks these endpoints and the error rate every five minutes and sends alerts to a webhook.
