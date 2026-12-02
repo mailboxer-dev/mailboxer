@@ -172,3 +172,36 @@ export function parseSearchResponse(lines: string[]): number[] {
     .flatMap((line) => line.replace(/^\*\s+SEARCH\s*/iu, "").trim().split(/\s+/u))
     .flatMap((value) => (/^\d+$/u.test(value) ? [Number(value)] : []));
 }
+
+export interface MailboxStatus {
+  messages: number | null;
+  unseen: number | null;
+  uidNext: number | null;
+  uidValidity: number | null;
+}
+
+export function parseStatusResponse(lines: string[]): MailboxStatus {
+  const status: MailboxStatus = { messages: null, unseen: null, uidNext: null, uidValidity: null };
+  for (const line of lines) {
+    if (!/^\*\s+STATUS\s/iu.test(line)) continue;
+    const items = line.match(/\(([^()]*)\)\s*$/u)?.[1];
+    if (!items) continue;
+    const tokens = items.trim().split(/\s+/u);
+    for (let index = 0; index + 1 < tokens.length; index += 2) {
+      const value = Number(tokens[index + 1]);
+      if (!Number.isSafeInteger(value) || value < 0) continue;
+      switch (tokens[index].toUpperCase()) {
+        case "MESSAGES": status.messages = value; break;
+        case "UNSEEN": status.unseen = value; break;
+        case "UIDNEXT": status.uidNext = value; break;
+        case "UIDVALIDITY": status.uidValidity = value; break;
+      }
+    }
+  }
+  return status;
+}
+
+/** Untagged responses that mean the selected mailbox changed while idling. */
+export function isMailboxChangeLine(line: string): boolean {
+  return /^\*\s+\d+\s+(?:EXISTS|EXPUNGE|FETCH)\b/iu.test(line);
+}

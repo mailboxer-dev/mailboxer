@@ -4,7 +4,14 @@ import {
   quoteImapMailboxName,
   quoteImapString,
 } from "./codec";
-import { parseFetchMetadata, parseListLine, parseSearchResponse } from "./parsers";
+import {
+  isMailboxChangeLine,
+  parseFetchMetadata,
+  parseListLine,
+  parseSearchResponse,
+  parseStatusResponse,
+  type MailboxStatus,
+} from "./parsers";
 import {
   MAX_ATTACHMENT_BYTES,
   MAX_MESSAGE_BYTES,
@@ -31,6 +38,14 @@ export class MessageTooLargeError extends Error {
     super(message);
     this.name = "MessageTooLargeError";
   }
+}
+
+export type IdleOutcome = "changed" | "timeout" | "aborted";
+
+export interface IdleOptions {
+  /** Maximum time to stay in IDLE before returning "timeout" (RFC 2177 asks clients to re-issue IDLE at least every 29 minutes). */
+  maxMs: number;
+  signal?: AbortSignal;
 }
 
 export interface ImapResponse {
@@ -238,6 +253,96 @@ export class ImapClient {
 
   private supports(capability: string): boolean {
     return this.capabilities.has(capability.toUpperCase());
+  }
+
+  supportsIdle(): boolean {
+    return this.supports("IDLE");
+  }
+
+  async status(mailbox: string): Promise<MailboxStatus> {
+    return withSpan("mail.imap.status", {}, async () => {
+      const response = await this.command(
+        `STATUS ${quoteImapMailboxName(mailbox)} (MESSAGES UNSEEN UIDNEXT UIDVALIDITY)`,
+        64 * 1024,
+      );
+      return parseStatusResponse(response.lines);
+    });
+  }
+
+  /**
+   * Waits in RFC 2177 IDLE on a read-only selected mailbox until the server
+   * reports a change, `maxMs` elapses, or `signal` aborts. A change reported
+   * while entering or leaving IDLE also counts as "changed".
+   */
+  async idle(mailbox: string, options: IdleOptions): Promise<IdleOutcome> {
+    if (!this.supportsIdle()) throw new ImapProtocolError("IMAP server does not advertise IDLE");
+    return withSpan("mail.imap.idle", { "mail.imap.idle_max_ms": options.maxMs }, async (span) => {
+      await this.selectMailbox(mailbox, true);
+      const tag = this.nextTag();
+      await this.connection.writeText(`${tag} IDLE\r\n`);
+
+      let changed = false;
+      while (true) {
+        const line = await withTimeout(this.connection.readLine(), IMAP_TIMEOUT_MS, "IMAP IDLE continuation");
+        if (/^\+/u.test(line)) break;
+        if (statusFromLine(line, tag) !== "UNKNOWN") throw new ImapProtocolError("IMAP server rejected IDLE");
+        if (/^\*\s+BYE\b/iu.test(line)) throw new ImapProtocolError("IMAP server closed the connection");
+        if (isMailboxChangeLine(line)) changed = true;
+      }
+
+      const nextLine = (): Promise<string> => {
+        const pending = this.connection.readLine();
+        pending.catch(() => undefined);
+        return pending;
+      };
+
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let removeAbort: (() => void) | undefined;
+      const stop = new Promise<"timeout" | "aborted">((resolve) => {
+        timer = setTimeout(() => resolve("timeout"), options.maxMs);
+        if (options.signal?.aborted) resolve("aborted");
+        const onAbort = () => resolve("aborted");
+        options.signal?.addEventListener("abort", onAbort, { once: true });
+        removeAbort = () => options.signal?.removeEventListener("abort", onAbort);
+      });
+
+      let outcome: IdleOutcome | undefined = changed ? "changed" : undefined;
+      let pending = nextLine();
+      let serverEnded = false;
+      try {
+        while (outcome === undefined) {
+          const next = await Promise.race([pending.then((line) => ({ line })), stop.then((reason) => ({ reason }))]);
+          if ("reason" in next) {
+            outcome = next.reason;
+            break;
+          }
+          pending = nextLine();
+          if (/^\*\s+BYE\b/iu.test(next.line)) throw new ImapProtocolError("IMAP server closed the connection");
+          if (statusFromLine(next.line, tag) !== "UNKNOWN") {
+            serverEnded = true;
+            outcome = "timeout";
+          } else if (isMailboxChangeLine(next.line)) {
+            outcome = "changed";
+          }
+        }
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        removeAbort?.();
+      }
+
+      span.setAttribute("mail.imap.idle_outcome", outcome);
+      if (outcome === "aborted") return outcome;
+      if (!serverEnded) {
+        await this.connection.writeText("DONE\r\n");
+        let line = await withTimeout(pending, IMAP_TIMEOUT_MS, "IMAP IDLE completion");
+        while (statusFromLine(line, tag) === "UNKNOWN") {
+          if (isMailboxChangeLine(line)) outcome = "changed";
+          line = await withTimeout(this.connection.readLine(), IMAP_TIMEOUT_MS, "IMAP IDLE completion");
+        }
+        if (statusFromLine(line, tag) !== "OK") throw new ImapProtocolError("IMAP IDLE did not complete");
+      }
+      return outcome;
+    });
   }
 
   async listMailboxes(subscribedOnly = false): Promise<Mailbox[]> {
