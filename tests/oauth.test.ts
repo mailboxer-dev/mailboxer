@@ -7,7 +7,7 @@ import { GUIDE_PATHS } from "../src/guides";
 import { decodeAuthPageModel, decodeUiPageModel, type AuthPageModel } from "../src/auth-ui";
 import { MailCredentialError } from "../src/credentials";
 import type { DiscoveredAccountSettings } from "../src/discovery/types";
-import { restrictMailPropsToTokenScope, type AppEnv, type StoredMailAccount } from "../src/types";
+import { restrictPropsToTokenScope, type AppEnv, type StoredMailAccount } from "../src/types";
 
 class MemoryKv {
   readonly values = new Map<string, string>();
@@ -252,7 +252,7 @@ describe("public onboarding routes", () => {
     const get = await authFetch(new Request("https://hosted.example/health"), oauthEnv(), context);
     expect(get.status).toBe(200);
     expect(get.headers.get("Content-Type")).toBe("application/json");
-    expect(await get.json()).toEqual({ name: "email-mcp", endpoint: "/mcp", status: "ok" });
+    expect(await get.json()).toEqual({ name: "mailboxer", version: "0.1.0", endpoint: "/mcp", status: "ok" });
 
     const head = await authFetch(new Request("https://hosted.example/health", { method: "HEAD" }), oauthEnv(), context);
     expect(head.status).toBe(200);
@@ -403,11 +403,11 @@ describe("public onboarding routes", () => {
 
 describe("single-account OAuth authorization", () => {
   it("narrows single-account and legacy props to the access token scope", () => {
-    expect(restrictMailPropsToTokenScope(
+    expect(restrictPropsToTokenScope(
       { userId: "usr_test", accountVersion: 3, scopes: ["mail.read", "mail.write"] },
       ["mail.read", "offline_access"],
     )).toEqual({ userId: "usr_test", accountVersion: 3, scopes: ["mail.read"] });
-    expect(restrictMailPropsToTokenScope(
+    expect(restrictPropsToTokenScope(
       { userId: "icloud-test", credentialId: "icloud-test", scopes: ["mail.read"] },
       ["mail.read"],
     )).toEqual({ userId: "icloud-test", credentialId: "icloud-test", scopes: ["mail.read"] });

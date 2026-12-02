@@ -7,7 +7,6 @@ import {
   resolveAccount,
   verifyAccountSubmission,
 } from "../src/accounts";
-import { storeMailCredentials } from "../src/credentials";
 import type { AppEnv, StoredMailAccount } from "../src/types";
 
 class MemoryKv {
@@ -97,7 +96,11 @@ describe("single-account storage", () => {
 
   it("no longer reads pre-v3 stores when looking up an address", async () => {
     const environment = env();
-    await storeMailCredentials(environment, { email: "legacy@icloud.com", imapUser: "legacy", appPassword: "legacy-password" });
+    // A v1 record as the removed iCloud-only vault wrote it.
+    await environment.OAUTH_KV.put(
+      "mail:credentials:v1:icloud-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      JSON.stringify({ version: 1, iv: "AAAAAAAAAAAAAAAA", ciphertext: "AAAA" }),
+    );
     expect(await findAccountDraftByEmail(environment, "legacy@icloud.com")).toBeNull();
   });
 

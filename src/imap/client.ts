@@ -5,6 +5,7 @@ import {
   quoteImapString,
 } from "./codec";
 import {
+  inlineLiterals,
   isMailboxChangeLine,
   parseFetchStructure,
   parseListLine,
@@ -425,6 +426,36 @@ export class ImapClient {
     });
   }
 
+  /**
+   * Fetches metadata for several messages with one `UID FETCH` instead of one
+   * round trip per message. Returns them in the order of `uids`; UIDs the
+   * server no longer has (expunged meanwhile) are left out.
+   */
+  async fetchMetadataBatch(mailbox: string, uids: number[]): Promise<MessageMetadata[]> {
+    if (!uids.length) return [];
+    for (const uid of uids) {
+      if (!Number.isSafeInteger(uid) || uid < 1) throw new Error("UID must be a positive integer");
+    }
+    return withSpan("mail.imap.fetch_metadata_batch", { "mail.imap.uid_count": uids.length }, async (span) => {
+      await this.selectMailbox(mailbox, true);
+      const response = await this.command(
+        `UID FETCH ${formatUidSet(uids)} (UID FLAGS RFC822.SIZE INTERNALDATE ENVELOPE BODYSTRUCTURE)`,
+        512 * 1024,
+      );
+      const byUid = new Map<number, MessageMetadata>();
+      for (const group of splitFetchResponses(inlineLiterals(response.lines, response.literals))) {
+        const structure = parseFetchStructure(group);
+        if (structure) byUid.set(structure.metadata.uid, structure.metadata);
+      }
+      const messages = uids.flatMap((uid) => {
+        const metadata = byUid.get(uid);
+        return metadata ? [metadata] : [];
+      });
+      span.setAttribute("mail.imap.result_count", messages.length);
+      return messages;
+    });
+  }
+
   /** Fetches only the header block of a message, bounded to 256 KiB. */
   async fetchHeader(mailbox: string, uid: number): Promise<Uint8Array> {
     if (!Number.isSafeInteger(uid) || uid < 1) throw new Error("UID must be a positive integer");
@@ -550,8 +581,16 @@ export class ImapClient {
         if (!trash) throw new ImapProtocolError("No IMAP mailbox advertised with the \\Trash special-use flag");
         if (trash.name.toLowerCase() === mailbox.toLowerCase()) {
           await this.selectMailbox(mailbox, false);
-          span.setAttribute("mail.imap.delete_strategy", "trash_flag");
           await this.command(`UID STORE ${uidSet} +FLAGS.SILENT (\\Deleted)`);
+          // Deleting from Trash means deleting for good. UID EXPUNGE removes only
+          // these messages; without UIDPLUS a plain EXPUNGE would also purge
+          // anything else flagged \Deleted, so the flag is left for the client.
+          if (this.supports("UIDPLUS")) {
+            span.setAttribute("mail.imap.delete_strategy", "trash_expunge");
+            await this.command(`UID EXPUNGE ${uidSet}`);
+          } else {
+            span.setAttribute("mail.imap.delete_strategy", "trash_flag");
+          }
           return trash.name;
         }
         span.setAttribute("mail.imap.delete_strategy", "trash_move");
@@ -573,8 +612,13 @@ export class ImapClient {
         await this.connection.writeText(
           `${tag} APPEND ${quoteImapMailboxName(sent.name)} (\\Seen) {${raw.byteLength}}\r\n`,
         );
-        const continuation = await withTimeout(this.connection.readLine(), IMAP_TIMEOUT_MS, "IMAP APPEND continuation");
-        if (!/^\+/u.test(continuation)) throw new ImapProtocolError("IMAP server rejected APPEND literal");
+        // Servers may send untagged data (EXISTS, alerts) before the "+" continuation.
+        while (true) {
+          const line = await withTimeout(this.connection.readLine(), IMAP_TIMEOUT_MS, "IMAP APPEND continuation");
+          if (/^\+/u.test(line)) break;
+          if (!/^\*\s/u.test(line)) throw new ImapProtocolError("IMAP server rejected APPEND literal");
+          if (/^\*\s+BYE\b/iu.test(line)) throw new ImapProtocolError("IMAP server closed the connection");
+        }
         await this.connection.writeBytes(raw);
         await this.connection.writeText("\r\n");
         const response = await this.readResponse(tag, 64 * 1024);
@@ -593,6 +637,16 @@ export class ImapClient {
   static async fromConfig(config: MailConfig): Promise<ImapClient> {
     return ImapClient.open(config);
   }
+}
+
+/** Splits literal-inlined response lines into one group per `* n FETCH` response. */
+function splitFetchResponses(lines: string[]): string[][] {
+  const groups: string[][] = [];
+  for (const line of lines) {
+    if (/^\*\s+\d+\s+FETCH\s+/iu.test(line)) groups.push([line]);
+    else if (groups.length && !/^\*\s/u.test(line)) groups.at(-1)?.push(line);
+  }
+  return groups;
 }
 
 export async function withImapConfig<T>(config: MailConfig, operation: (client: ImapClient) => Promise<T>): Promise<T> {
