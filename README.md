@@ -19,6 +19,23 @@ Pi stores separate OAuth credentials for each name and URL. For other clients, c
 
 **Upgrading from multi-account support:** existing OAuth connections must reconnect. Sign in to each account separately; saved credentials remain available during sign-in, but sibling accounts are never included in the new connection. Existing vault records are retained for reconnecting remaining accounts. `list_accounts` is replaced by `get_account`, and resource tools no longer accept `accountId`. Register separate connections for any workflows that previously selected several accounts.
 
+## Mail events
+
+mailboxer pushes mailbox changes to MCP clients instead of making agents poll. Each IMAP mailbox is an MCP resource, `mailboxer://mailbox/{name}` (the name is URL-encoded, so `Archive/2026` becomes `mailboxer://mailbox/Archive%2F2026`). Reading it returns the mailbox's live counters (messages, unseen, UIDNEXT, UIDVALIDITY) and metadata for its 10 most recent messages. `resources/list` advertises the inbox.
+
+Clients on MCP protocol revision 2026-07-28 open a `subscriptions/listen` stream and name up to three mailbox URIs:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "subscriptions/listen",
+  "params": { "notifications": { "resourceSubscriptions": ["mailboxer://mailbox/INBOX"] } }
+}
+```
+
+While the stream is open, the Worker keeps one IMAP IDLE connection per subscribed mailbox (or polls `STATUS` every minute on servers without IDLE) and sends `notifications/resources/updated` with the mailbox URI whenever mail arrives, is expunged, or changes flags. The notification carries only the URI, so message content is always fetched through a normal, scope-checked read. Subscriptions need the `mail.read` scope. Watchers stop as soon as the client disconnects, and closing the stream closes the IMAP connections. 2025-era clients are served statelessly and do not see the `resources.subscribe` capability.
+
 ## Deploy it yourself
 
 Deploy mailboxer to your own Cloudflare account with the button below. Cloudflare provisions the Worker and its private storage; you only need to provide a unique encryption secret. Email credentials are added later through mailboxer’s sign-in page and are never committed to the repository.

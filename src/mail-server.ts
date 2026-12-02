@@ -1,11 +1,13 @@
-import { McpServer } from "@modelcontextprotocol/server";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { resolveAccount } from "./accounts";
 import { MessageTooLargeError, withImapConfig, type ImapClient } from "./imap/client";
+import type { MailboxStatus } from "./imap/parsers";
 import { parseRfc822, parseLargeMessage, decodeContentTransfer, encodeBase64, estimatedDecodedSize, type ComposeAttachment } from "./mime";
 import { SmtpClient } from "./smtp/client";
 import { fetchRemoteAttachment } from "./remote-attachment";
 import { registerDavTools } from "./dav-server";
+import { MAILBOX_URI_TEMPLATE, mailboxUri, parseMailboxUri } from "./mail-events";
 import { publicError, requireScope, textResult, withToolSpan } from "./mcp-helpers";
 import {
   DEFAULT_PAGE_SIZE,
@@ -111,8 +113,69 @@ const forwardAttachmentSchema = z.object({
 
 const messageIdSchema = z.string().max(998).regex(/^<[^<>\s]+>$/u);
 
-export function createMailServer(env: AppEnv, props: MailAuthProps): McpServer {
-  const server = new McpServer({ name: "email-mcp", version: "0.1.0" });
+const MAILBOX_RESOURCE_RECENT = 10;
+
+export interface MailServerOptions {
+  /**
+   * Advertise `resources.subscribe`. Only 2026-07-28 traffic can open
+   * `subscriptions/listen` streams; the stateless 2025 fallback cannot hold a
+   * subscription, so it must not claim the capability.
+   */
+  resourceSubscriptions?: boolean;
+}
+
+export function createMailServer(env: AppEnv, props: MailAuthProps, options: MailServerOptions = {}): McpServer {
+  const server = new McpServer(
+    { name: "email-mcp", version: "0.1.0" },
+    options.resourceSubscriptions ? { capabilities: { resources: { subscribe: true, listChanged: false } } } : undefined,
+  );
+
+  server.registerResource(
+    "mailbox",
+    new ResourceTemplate(MAILBOX_URI_TEMPLATE, {
+      list: async () => props?.scopes?.includes("mail.read")
+        ? {
+          resources: [{
+            uri: mailboxUri("INBOX"),
+            name: "INBOX",
+            title: "Inbox",
+            description: "Live inbox status and most recent messages. Subscribe to be notified when mail arrives.",
+            mimeType: "application/json",
+          }],
+        }
+        : { resources: [] },
+    }),
+    {
+      title: "Mailbox",
+      description: "Live status (message, unseen and UIDNEXT counters) and the most recent message metadata for one IMAP mailbox. Subscribe with subscriptions/listen to receive notifications/resources/updated when it changes.",
+      mimeType: "application/json",
+    },
+    async (uri) => withToolSpan("read_mailbox_resource", async () => {
+      let result: Awaited<ReturnType<typeof withUserImap<{ mailbox: string; status: MailboxStatus; recent: MessageMetadata[] }>>>;
+      try {
+        requireScope(props, "mail.read");
+        const mailbox = parseMailboxUri(uri.href);
+        if (!mailbox) throw new Error("Unknown mailbox resource");
+        result = await withUserImap(env, props, async (imap) => {
+          const status = await imap.status(mailbox);
+          const uids = await imap.search(mailbox, {});
+          const selected = pageUids(uids, undefined, MAILBOX_RESOURCE_RECENT);
+          const recent: MessageMetadata[] = [];
+          for (const uid of selected.selected) recent.push(await imap.fetchMetadata(mailbox, uid));
+          return { mailbox, status, recent };
+        });
+      } catch (error) {
+        throw new Error(error instanceof Error && error.message === "Unknown mailbox resource" ? error.message : publicError(error), { cause: error });
+      }
+      return {
+        contents: [{
+          uri: uri.href,
+          mimeType: "application/json",
+          text: JSON.stringify({ ...result.value, account: result.account }),
+        }],
+      };
+    }, { mailbox: parseMailboxUri(uri.href) ?? undefined }),
+  );
 
   server.registerTool(
     "get_account",
