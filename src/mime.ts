@@ -157,7 +157,7 @@ export function encodeQuotedPrintable(text: string): string {
 function textPart(mimeType: "text/plain" | "text/html", content: string): string {
   // 7bit is only valid for ASCII with lines up to 998 octets; anything else is
   // quoted-printable so it survives servers that lack 8BITMIME.
-  const sevenBit = /^[\x00-\x7f]*$/u.test(content) && content.split("\r\n").every((line) => line.length <= 998);
+  const sevenBit = !/[^\t\r\n\x20-\x7e]/u.test(content) && content.split("\r\n").every((line) => line.length <= 998);
   return sevenBit
     ? `Content-Type: ${mimeType}; charset=UTF-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n${content}`
     : `Content-Type: ${mimeType}; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n${encodeQuotedPrintable(content)}`;

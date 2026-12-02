@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseFetchMetadata, parseSearchResponse } from "../src/imap/parsers";
+import { parseFetchMetadata, parseFetchStructure, parseSearchResponse } from "../src/imap/parsers";
 
 describe("IMAP metadata parser", () => {
   it("handles line-wrapped FETCH responses and discovers attachment parts", () => {
@@ -27,6 +27,18 @@ describe("IMAP metadata parser", () => {
     ]);
     expect(metadata?.attachments).toEqual([
       expect.objectContaining({ part: "1", filename: "archive.bin", mimeType: "application/octet-stream" }),
+    ]);
+  });
+
+  it("treats inline text bodies as bodies, not attachments, and reports them as text parts", () => {
+    const structure = parseFetchStructure([
+      '* 3 FETCH (UID 3 BODYSTRUCTURE (("TEXT" "PLAIN" ("CHARSET" "iso-8859-1") NIL NIL "QUOTED-PRINTABLE" "10" "1" NIL ("INLINE" NIL) NIL NIL)("TEXT" "HTML" ("CHARSET" "utf-8") NIL NIL "BASE64" "20" "1" NIL NIL NIL NIL)("TEXT" "PLAIN" ("NAME" "notes.txt") NIL NIL "7BIT" "5" "1" NIL ("ATTACHMENT" ("FILENAME" "notes.txt")) NIL NIL) "MIXED"))',
+      "A0001 OK FETCH completed",
+    ]);
+    expect(structure?.metadata.attachments).toEqual([expect.objectContaining({ part: "3", filename: "notes.txt" })]);
+    expect(structure?.textParts).toEqual([
+      { part: "1", mimeType: "text/plain", charset: "iso-8859-1", encoding: "quoted-printable", size: 10 },
+      { part: "2", mimeType: "text/html", charset: "utf-8", encoding: "base64", size: 20 },
     ]);
   });
 
