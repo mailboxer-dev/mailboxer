@@ -212,3 +212,57 @@ describe("automatic account discovery", () => {
     await expect(discoverAccountSettings("person@example.com", { fetcher, random: () => 0 })).rejects.toThrow(/could not be discovered/u);
   });
 });
+
+describe("known mail providers", () => {
+  function dnsOnlyFetcher(extra?: (url: string) => Response | undefined) {
+    return vi.fn(async (input: RequestInfo | URL) => {
+      const request = input instanceof Request ? input : new Request(input);
+      if (request.url === "https://cloudflare-dns.com/dns-query") {
+        return dnsHttpResponse(dnsResponse(new Uint8Array(await request.arrayBuffer())));
+      }
+      if (request.url.startsWith("https://autoconfig.") || request.url.includes("/.well-known/autoconfig/") || request.url.startsWith("https://autoconfig.thunderbird.net/")) {
+        throw new Error(`known providers must not fetch Autoconfig: ${request.url}`);
+      }
+      return extra?.(request.url) ?? new Response(null, { status: 404 });
+    });
+  }
+
+  it.each([
+    ["jane@yahoo.fr", "imap.mail.yahoo.com", 993, "smtp.mail.yahoo.com", 465, "jane@yahoo.fr"],
+    ["jane@free.fr", "imap.free.fr", 993, "smtp.free.fr", 465, "jane@free.fr"],
+    ["jane@laposte.net", "imap.laposte.net", 993, "smtp.laposte.net", 465, "jane"],
+    ["jane@gmail.com", "imap.gmail.com", 993, "smtp.gmail.com", 465, "jane@gmail.com"],
+    ["jane@web.de", "imap.web.de", 993, "smtp.web.de", 587, "jane@web.de"],
+    ["jane@163.com", "imap.163.com", 993, "smtp.163.com", 465, "jane@163.com"],
+  ])("uses the documented settings for %s", async (address, imapHost, imapPort, smtpHost, smtpPort, user) => {
+    const result = await discoverAccountSettings(address, { fetcher: dnsOnlyFetcher(), random: () => 0 });
+    expect(result.mail).toMatchObject({ imapHost, imapPort, imapUser: user, smtpHost, smtpPort, smtpUser: user });
+    expect(result.sources).toContain("preset");
+  });
+
+  it("uses Fastmail's documented DAV servers", async () => {
+    const result = await discoverAccountSettings("jane@fastmail.com", { fetcher: dnsOnlyFetcher(), random: () => 0 });
+    expect(result.caldavUrl).toBe("https://caldav.fastmail.com/");
+    expect(result.carddavUrl).toBe("https://carddav.fastmail.com/");
+  });
+
+  it.each(["jane@outlook.com", "jane@hotmail.fr", "jane@proton.me"])("refuses %s with an explanation", async (address) => {
+    const fetcher = vi.fn(async () => { throw new Error("unexpected request"); });
+    await expect(discoverAccountSettings(address, { fetcher })).rejects.toMatchObject({ name: "UnsupportedProviderError" });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("ignores DAV well-known redirects that land on an HTML page", async () => {
+    const fetcher = dnsOnlyFetcher((url) => {
+      if (url === "https://mail.ru/.well-known/caldav") {
+        return new Response(null, { status: 302, headers: { Location: "https://account.mail.ru/login" } });
+      }
+      if (url === "https://account.mail.ru/login") {
+        return new Response("<html></html>", { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } });
+      }
+      return undefined;
+    });
+    const result = await discoverAccountSettings("jane@mail.ru", { fetcher, random: () => 0 });
+    expect(result.caldavUrl).toBeUndefined();
+  });
+});

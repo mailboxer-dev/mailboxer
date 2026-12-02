@@ -47,6 +47,19 @@ function ApplePasswordHelp({ includeWarning = false }: { includeWarning?: boolea
   );
 }
 
+type PasswordGuide = NonNullable<FormPage["account"]["passwordGuide"]>;
+
+function PasswordHelp({ guide }: { guide: PasswordGuide }) {
+  return (
+    <>
+      {guide.text}{" "}
+      <a href={guide.helpUrl} target="_blank" rel="noreferrer" className="font-semibold text-ink underline">
+        {guide.kind === "unsupported" ? "Why" : guide.kind === "app-password" ? "How to create it" : "Provider help"}
+      </a>.
+    </>
+  );
+}
+
 /* ---------- Printed form primitives ---------- */
 
 function FieldLabel({ htmlFor, children }: { htmlFor: string; children: React.ReactNode }) {
@@ -446,6 +459,7 @@ function AccountForm({ page }: { page: FormPage }) {
   const [smtpTls, setSmtpTls] = useState<TlsMode>(page.account.smtp.tlsMode);
   const { pending, onSubmit } = useSubmitOnce();
   const isCustom = page.account.preset === "custom";
+  const guide = page.account.passwordGuide;
   const defaultLabel = page.account.label || (isCustom ? page.account.address.split("@")[0] || "Email" : "iCloud");
   const hasError = page.message?.kind === "error";
   const nothingSelected = !mail && !calendar && !contacts;
@@ -509,11 +523,11 @@ function AccountForm({ page }: { page: FormPage }) {
             <PasswordField
               id="new_account_password"
               name="new_account_password"
-              label={isCustom ? "Password" : "Apple app-specific password"}
+              label={isCustom ? guide?.label ?? "Password" : "Apple app-specific password"}
               placeholder={isCustom ? undefined : "xxxx-xxxx-xxxx-xxxx"}
               autoFocus
               invalid={hasError}
-              hint={<>{isCustom ? "The password you use to sign in to this email account." : <ApplePasswordHelp includeWarning />} {storedOn}</>}
+              hint={<>{isCustom ? guide ? <PasswordHelp guide={guide} /> : "The password you use to sign in to this email account." : <ApplePasswordHelp includeWarning />} {storedOn}</>}
             />
             <div className="mt-8">
               <p className="text-[15px] font-semibold">What to connect</p>
@@ -556,7 +570,7 @@ function AccountForm({ page }: { page: FormPage }) {
                   <>
                     <Hidden name="custom_fields_present" value="1" />
                     <TextField id="imap_user" label="Sign-in name" name="imap_user" autoComplete="username" maxLength={320} defaultValue={page.account.imap.user || page.account.address} required />
-                    <PasswordField id="imap_password" name="imap_password" label="Password" invalid={hasError} hint={storedOn} />
+                    <PasswordField id="imap_password" name="imap_password" label={guide?.label ?? "Password"} invalid={hasError} hint={guide ? <><PasswordHelp guide={guide} /> {storedOn}</> : storedOn} />
                   </>
                 ) : (
                   <PasswordField

@@ -12,6 +12,14 @@ export function detectAccountPreset(address: string): AccountPreset {
 
 export interface AccountFormModel {
   preset: AccountPreset;
+  /** Provider-specific password instructions, for providers Mailboxer knows. */
+  passwordGuide?: {
+    provider: string;
+    kind: "app-password" | "account-password" | "unsupported";
+    label: string;
+    text: string;
+    helpUrl: string;
+  };
   label: string;
   address: string;
   services: {
