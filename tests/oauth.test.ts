@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AccountError, commitAccountDraft, newAccountDraft, type AccountSubmission } from "../src/accounts";
 import { createCredentialAuthHandler, redirectDestination, type CredentialAuthDependencies } from "../src/auth";
 import { MAX_ACCOUNT_FAILURES } from "../src/rate-limit";
+import { GUIDE_PATHS } from "../src/guides";
 import { decodeAuthPageModel, decodeUiPageModel, type AuthPageModel } from "../src/auth-ui";
 import { MailCredentialError } from "../src/credentials";
 import type { DiscoveredAccountSettings } from "../src/discovery/types";
@@ -305,6 +306,42 @@ describe("public onboarding routes", () => {
     expect(await head.text()).toBe("");
   });
 
+  it("serves every provider guide as static HTML in its language", async () => {
+    const authFetch = authFetchFor();
+    expect(GUIDE_PATHS.length).toBeGreaterThan(10);
+    for (const path of GUIDE_PATHS) {
+      const response = await authFetch(new Request(`https://hosted.example${path}`), oauthEnv(), context);
+      const html = await response.text();
+      expect(response.status, path).toBe(200);
+      expect(html).toContain(`<html lang="${path.startsWith("/fr/") ? "fr" : "en"}">`);
+      expect(html).toContain(`<link rel="canonical" href="https://hosted.example${path}">`);
+      if (path.split("/").length > (path.startsWith("/fr/") ? 3 : 2)) expect(html, path).toContain("https://hosted.example/mcp");
+      expect(html).not.toContain("<script");
+    }
+  });
+
+  it("builds a provider guide from the discovery presets and links its translation", async () => {
+    const authFetch = authFetchFor();
+    const icloud = await (await authFetch(new Request("https://hosted.example/connect/icloud/"), oauthEnv(), context)).text();
+    expect(icloud).toContain("<title>Connect iCloud Mail to Claude and ChatGPT · mailboxer</title>");
+    expect(icloud).toContain("imap.mail.me.com");
+    expect(icloud).toContain("https://caldav.icloud.com/");
+    expect(icloud).toContain("https://support.apple.com/102654");
+    expect(icloud).toContain(`<link rel="alternate" hreflang="fr" href="https://hosted.example/fr/connecter/icloud">`);
+
+    const free = await (await authFetch(new Request("https://hosted.example/fr/connecter/free"), oauthEnv(), context)).text();
+    expect(free).toContain("imap.free.fr");
+    expect(free).toContain("identifiant : l&#x27;adresse complète");
+    expect(free).toContain(`<link rel="alternate" hreflang="en" href="https://hosted.example/connect/free">`);
+
+    const fastmail = await (await authFetch(new Request("https://hosted.example/connect/fastmail"), oauthEnv(), context)).text();
+    expect(fastmail).not.toContain("hreflang");
+
+    for (const path of ["/connect/gmail", "/connect/outlook", "/fr/connecter/fastmail", "/fr/connect/icloud"]) {
+      expect((await authFetch(new Request(`https://hosted.example${path}`), oauthEnv(), context)).status, path).toBe(404);
+    }
+  });
+
   it("names the operator and contact address on the legal pages only when configured", async () => {
     const authFetch = authFetchFor();
     const configured = { ...oauthEnv(), OPERATOR_NAME: "Example Ops", CONTACT_EMAIL: "help@hosted.example" } as AppEnv;
@@ -330,9 +367,10 @@ describe("public onboarding routes", () => {
     const sitemap = await authFetch(new Request("https://hosted.example/sitemap.xml"), oauthEnv(), context);
     expect(sitemap.headers.get("Content-Type")).toBe("application/xml; charset=utf-8");
     const xml = await sitemap.text();
-    for (const path of ["/", "/docs", "/privacy", "/terms", "/support"]) {
+    for (const path of ["/", "/docs", "/privacy", "/terms", "/support", ...GUIDE_PATHS]) {
       expect(xml).toContain(`<loc>https://hosted.example${path}</loc>`);
     }
+    expect(xml).toContain(`<xhtml:link rel="alternate" hreflang="fr" href="https://hosted.example/fr/connecter/orange"/>`);
   });
 
   it("serves the MCP Registry domain proof only when it is configured", async () => {
@@ -350,7 +388,7 @@ describe("public onboarding routes", () => {
 
   it("returns method errors for public routes without changing the unknown-route contract", async () => {
     const authFetch = authFetchFor();
-    for (const path of ["/", "/docs", "/privacy", "/terms", "/support", "/robots.txt", "/sitemap.xml", "/agent-setup/prompt.md", "/llms.txt", "/.well-known/openai-apps-challenge", "/health"]) {
+    for (const path of ["/", "/docs", "/privacy", "/terms", "/support", "/connect", "/connect/icloud", "/fr/connecter/sfr", "/robots.txt", "/sitemap.xml", "/agent-setup/prompt.md", "/llms.txt", "/.well-known/openai-apps-challenge", "/health"]) {
       const response = await authFetch(new Request(`https://hosted.example${path}`, { method: "POST" }), oauthEnv(), context);
       expect(response.status).toBe(405);
       expect(response.headers.get("Allow")).toBe("GET, HEAD");
