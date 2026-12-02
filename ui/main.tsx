@@ -1,4 +1,4 @@
-import { StrictMode, useRef, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type {
   AuthPageModel,
@@ -57,6 +57,12 @@ function Hint({ id, children }: { id?: string; children: React.ReactNode }) {
   return <p id={id} className="mt-2 text-[14px] leading-[1.45] text-ink-soft">{children}</p>;
 }
 
+const ERROR_ID = "form-error";
+
+function describedBy(invalid: boolean | undefined, hintId: string | undefined): string | undefined {
+  return [invalid ? ERROR_ID : null, hintId].filter(Boolean).join(" ") || undefined;
+}
+
 function TextField({
   id,
   label,
@@ -67,7 +73,12 @@ function TextField({
   return (
     <div className={className}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <input id={id} className="typed-field mt-1" aria-describedby={hint ? `${id}-hint` : undefined} {...input} />
+      <input
+        id={id}
+        className="typed-field mt-1"
+        aria-describedby={describedBy(input["aria-invalid"] === true, hint ? `${id}-hint` : undefined)}
+        {...input}
+      />
       {hint ? <Hint id={`${id}-hint`}>{hint}</Hint> : null}
     </div>
   );
@@ -107,13 +118,13 @@ function PasswordField({
           placeholder={placeholder}
           autoFocus={autoFocus}
           aria-invalid={invalid || undefined}
-          aria-describedby={hint ? `${id}-hint` : undefined}
+          aria-describedby={describedBy(invalid, hint ? `${id}-hint` : undefined)}
           required
           className="typed-field pr-16"
         />
         <button
           type="button"
-          className="absolute top-1/2 right-0 -translate-y-1/2 px-2 py-1 font-mono text-[14px] font-bold text-stamp underline-offset-4 hover:underline"
+          className="absolute top-1/2 right-0 -translate-y-1/2 px-2 py-1 text-[14px] font-semibold text-ink underline underline-offset-4 decoration-ink/40 hover:decoration-ink"
           aria-controls={id}
           aria-pressed={visible}
           onClick={() => setVisible((value) => !value)}
@@ -126,7 +137,8 @@ function PasswordField({
   );
 }
 
-function SelectField({ id, name, label, value, onChange, options }: {
+function SelectField({ id, name, label, value, onChange, options, hint }: {
+  hint?: React.ReactNode;
   id: string;
   name: string;
   label: string;
@@ -138,11 +150,12 @@ function SelectField({ id, name, label, value, onChange, options }: {
     <div>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <div className="relative mt-1">
-        <select id={id} name={name} value={value} onChange={(event) => onChange(event.target.value)} className="typed-field appearance-none pr-8 font-mono">
+        <select id={id} name={name} value={value} onChange={(event) => onChange(event.target.value)} aria-describedby={hint ? `${id}-hint` : undefined} className="typed-field appearance-none pr-8 font-mono">
           {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
         <svg aria-hidden="true" viewBox="0 0 12 8" className="pointer-events-none absolute top-1/2 right-1 h-2 w-3 -translate-y-1/2 text-ink"><path d="M1 1l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.75" /></svg>
       </div>
+      {hint ? <Hint id={`${id}-hint`}>{hint}</Hint> : null}
     </div>
   );
 }
@@ -199,7 +212,7 @@ function Capabilities({ page }: { page: FormPage }) {
       <ul className="mt-2 space-y-1.5 text-[15px] leading-6">
         {rows.map((row) => (
           <li key={row.service} className="grid grid-cols-[6.5rem_1fr] gap-2">
-            <span className="font-mono font-bold">{row.label}</span>
+            <span className="font-semibold">{row.label}</span>
             <span>{row.text}</span>
           </li>
         ))}
@@ -284,6 +297,7 @@ function PageFrame({ page, children }: { page: FormPage; children: React.ReactNo
       {page.step !== "config" ? <Capabilities page={page} /> : null}
       {page.message ? (
         <div
+          id={ERROR_ID}
           role={page.message.kind === "error" ? "alert" : "status"}
           className={cn(
             "mt-6 border-[1.5px] px-4 py-3 text-[15px] leading-6",
@@ -384,9 +398,26 @@ function SecondaryAction({ value, children, pending }: { value: string; children
 /* ---------- Steps ---------- */
 
 const SECURITY_OPTIONS = [
-  { value: "implicit", label: "SSL/TLS (encrypted from the start)" },
-  { value: "starttls", label: "STARTTLS (encrypted after connecting)" },
+  { value: "implicit", label: "SSL/TLS" },
+  { value: "starttls", label: "STARTTLS" },
 ] as const;
+
+const SECURITY_HINT = "SSL/TLS encrypts from the start. STARTTLS encrypts after connecting. Your provider's help pages say which one to use.";
+
+type FailedPart = "imap" | "smtp" | "calendar" | "contacts";
+
+/** The server names the services it could not reach ("We couldn't connect calendar, contacts"). */
+function failedParts(message: FormPage["message"]): Set<FailedPart> {
+  const parts = new Set<FailedPart>();
+  if (message?.kind !== "error") return parts;
+  const text = message.text.toLowerCase();
+  if (!text.startsWith("we couldn't connect ")) return parts;
+  if (text.includes("incoming mail")) parts.add("imap");
+  if (text.includes("outgoing mail")) parts.add("smtp");
+  if (text.includes("calendar")) parts.add("calendar");
+  if (text.includes("contacts")) parts.add("contacts");
+  return parts;
+}
 
 function ServiceChecks({ mail, calendar, contacts, setMail, setCalendar, setContacts }: {
   mail: boolean;
@@ -420,6 +451,13 @@ function AccountForm({ page }: { page: FormPage }) {
   const nothingSelected = !mail && !calendar && !contacts;
   const storedOn = <>Encrypted and stored by the mailboxer at <span className="font-mono">{currentHost()}</span>.</>;
   const services = { mail, calendar, contacts, setMail, setCalendar, setContacts };
+  const failed = failedParts(page.message);
+  const invalid = (part: FailedPart) => failed.has(part) || undefined;
+
+  useEffect(() => {
+    if (page.step !== "config" || !hasError) return;
+    document.querySelector<HTMLElement>('form [aria-invalid="true"]')?.focus();
+  }, [page.step, hasError]);
 
   return (
     <PageFrame page={page}>
@@ -535,20 +573,20 @@ function AccountForm({ page }: { page: FormPage }) {
               {isCustom ? (
                 <Section title="Incoming mail">
                   <div className="grid gap-6 sm:grid-cols-[1fr_6.5rem]">
-                    <TextField id="imap_host" label="Server" name="imap_host" maxLength={253} defaultValue={page.account.imap.host} placeholder="imap.example.com" required autoCapitalize="none" spellCheck={false} />
-                    <TextField id="imap_port" label="Port" name="imap_port" type="text" inputMode="numeric" pattern="[0-9]*" maxLength={5} defaultValue={page.account.imap.port} required />
+                    <TextField id="imap_host" label="Server" name="imap_host" maxLength={253} defaultValue={page.account.imap.host} placeholder="imap.example.com" aria-invalid={invalid("imap")} required autoCapitalize="none" spellCheck={false} />
+                    <TextField id="imap_port" label="Port" name="imap_port" type="text" inputMode="numeric" pattern="[0-9]*" maxLength={5} defaultValue={page.account.imap.port} aria-invalid={invalid("imap")} required />
                   </div>
-                  <SelectField id="imap_tls_mode" name="imap_tls_mode" label="Security" value={imapTls} onChange={(value) => setImapTls(value as TlsMode)} options={SECURITY_OPTIONS} />
+                  <SelectField id="imap_tls_mode" name="imap_tls_mode" label="Security" value={imapTls} onChange={(value) => setImapTls(value as TlsMode)} options={SECURITY_OPTIONS} hint={SECURITY_HINT} />
                 </Section>
               ) : null}
 
               {isCustom ? (
                 <Section title="Outgoing mail">
                   <div className="grid gap-6 sm:grid-cols-[1fr_6.5rem]">
-                    <TextField id="smtp_host" label="Server" name="smtp_host" maxLength={253} defaultValue={page.account.smtp.host} placeholder="smtp.example.com" required autoCapitalize="none" spellCheck={false} />
-                    <TextField id="smtp_port" label="Port" name="smtp_port" type="text" inputMode="numeric" pattern="[0-9]*" maxLength={5} defaultValue={page.account.smtp.port} required />
+                    <TextField id="smtp_host" label="Server" name="smtp_host" maxLength={253} defaultValue={page.account.smtp.host} placeholder="smtp.example.com" aria-invalid={invalid("smtp")} required autoCapitalize="none" spellCheck={false} />
+                    <TextField id="smtp_port" label="Port" name="smtp_port" type="text" inputMode="numeric" pattern="[0-9]*" maxLength={5} defaultValue={page.account.smtp.port} aria-invalid={invalid("smtp")} required />
                   </div>
-                  <SelectField id="smtp_tls_mode" name="smtp_tls_mode" label="Security" value={smtpTls} onChange={(value) => setSmtpTls(value as TlsMode)} options={SECURITY_OPTIONS} />
+                  <SelectField id="smtp_tls_mode" name="smtp_tls_mode" label="Security" value={smtpTls} onChange={(value) => setSmtpTls(value as TlsMode)} options={SECURITY_OPTIONS} hint={SECURITY_HINT} />
                   <CheckRow
                     id="same-smtp"
                     name="same_smtp_credentials"
@@ -578,10 +616,10 @@ function AccountForm({ page }: { page: FormPage }) {
                     required
                   />
                   {calendar ? (
-                    <TextField id="caldav_url" label="Calendar server address" name="caldav_url" type="url" inputMode="url" maxLength={2_048} defaultValue={page.account.dav.calendarUrl} placeholder="https://calendar.example.com/" required />
+                    <TextField id="caldav_url" label="Calendar server address" name="caldav_url" type="url" inputMode="url" maxLength={2_048} defaultValue={page.account.dav.calendarUrl} placeholder="https://calendar.example.com/" aria-invalid={invalid("calendar")} required />
                   ) : null}
                   {contacts ? (
-                    <TextField id="carddav_url" label="Contacts server address" name="carddav_url" type="url" inputMode="url" maxLength={2_048} defaultValue={page.account.dav.contactsUrl} placeholder="https://contacts.example.com/" required />
+                    <TextField id="carddav_url" label="Contacts server address" name="carddav_url" type="url" inputMode="url" maxLength={2_048} defaultValue={page.account.dav.contactsUrl} placeholder="https://contacts.example.com/" aria-invalid={invalid("contacts")} required />
                   ) : null}
                   <Hint>Your provider's help pages list these as CalDAV and CardDAV addresses.</Hint>
                 </Section>

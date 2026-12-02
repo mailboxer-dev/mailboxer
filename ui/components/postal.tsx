@@ -128,6 +128,42 @@ export function TubeRoute({ host, className }: { host: string; className?: strin
   );
 }
 
+/** The same route, run down the card for narrow screens. */
+export function TubeRouteVertical({ host, className }: { host: string; className?: string }) {
+  const branches = [
+    { x: 40, label: "Mail" },
+    { x: 160, label: "Calendar" },
+    { x: 280, label: "Contacts" },
+  ];
+  return (
+    <svg viewBox="0 0 320 260" role="img" aria-labelledby="tube-route-vertical-title" className={cn("h-auto w-full text-ink", className)}>
+      <title id="tube-route-vertical-title">{`Your agent sends each request through ${host} to your mail, calendar, and contacts, and the answer comes straight back.`}</title>
+      <g fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M40 24V128" strokeWidth="6" />
+        <path d="M40 24V128" strokeWidth="2" stroke="var(--card-light)" strokeDasharray="1 11" />
+        {branches.map((branch) => (
+          <path key={branch.label} d={`M40 128 C40 168 ${branch.x} 164 ${branch.x} 204`} strokeWidth="3" />
+        ))}
+      </g>
+      <circle r="6" fill="var(--stamp)" className="tube-capsule motion-reduce:hidden" style={{ offsetPath: "path('M40 24V128')" }} />
+      {[{ y: 24, label: "Your agent", sub: "ChatGPT, Claude, Codex" }, { y: 128, label: "mailboxer", sub: host }].map((station) => (
+        <g key={station.label}>
+          <circle cx={40} cy={station.y} r={13} fill="var(--card-light)" stroke="currentColor" strokeWidth="3" />
+          <circle cx={40} cy={station.y} r={5} fill="currentColor" />
+          <text x={66} y={station.y - 2} className="fill-current font-sans text-[15px] font-semibold">{station.label}</text>
+          <text x={66} y={station.y + 16} className="fill-[var(--ink-soft)] font-mono text-[12.5px]">{station.sub}</text>
+        </g>
+      ))}
+      {branches.map((branch) => (
+        <g key={branch.label}>
+          <circle cx={branch.x} cy={212} r={8} fill="var(--card-light)" stroke="currentColor" strokeWidth="2.5" />
+          <text x={branch.x} y={244} textAnchor={branch.x === 40 ? "start" : branch.x === 280 ? "end" : "middle"} dx={branch.x === 40 ? -10 : branch.x === 280 ? 10 : 0} className="fill-current font-sans text-[15px] font-semibold">{branch.label}</text>
+        </g>
+      ))}
+    </svg>
+  );
+}
+
 export function currentHost(): string {
   return typeof window === "undefined" ? "this server" : window.location.host;
 }

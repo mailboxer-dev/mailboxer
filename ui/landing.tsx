@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { LandingPageModel } from "../src/auth-ui";
-import { CopyStamp, NumberBox, TubeRoute } from "@/components/postal";
+import { CopyStamp, NumberBox, TubeRoute, TubeRouteVertical } from "@/components/postal";
 import { cn } from "@/lib/utils";
 
 const GITHUB_URL = "https://github.com/mailboxer-dev/mailboxer";
@@ -107,6 +107,14 @@ function AgentRouting() {
   );
 }
 
+/** Split an address so it only wraps after the scheme and before the path, never inside the host. */
+function AddressParts({ url }: { url: string }) {
+  const match = /^(https?:\/\/)([^/]+)(.*)$/.exec(url);
+  if (!match) return <>{url}</>;
+  const [, scheme, host, path] = match;
+  return <>{scheme}<wbr />{host}<wbr />{path}</>;
+}
+
 function Row({ id, title, children }: { id?: string; title: string; children: React.ReactNode }) {
   return (
     <section id={id} className="grid scroll-mt-8 gap-5 border-t border-ink/40 py-12 md:grid-cols-[15rem_1fr] md:gap-12 md:py-14">
@@ -144,16 +152,14 @@ export function LandingPage({ page }: { page: LandingPageModel }) {
               </p>
 
               <div className="mt-10 sm:mt-14">
-                <label htmlFor="mcp-address" className="text-[15px] font-semibold">Your mailboxer address</label>
+                <p id="mcp-address-label" className="text-[15px] font-semibold">Your mailboxer address</p>
                 <div className="mt-2 flex flex-col gap-4 sm:flex-row sm:items-end">
-                  <textarea
-                    id="mcp-address"
-                    readOnly
-                    rows={1}
-                    value={page.mcpUrl}
-                    onFocus={(event) => event.currentTarget.select()}
-                    className="typed-field h-auto min-h-[3.25rem] flex-1 resize-none overflow-hidden py-3 text-[clamp(1.05rem,2.4vw,1.5rem)] leading-snug break-all [field-sizing:content]"
-                  />
+                  <p
+                    aria-labelledby="mcp-address-label"
+                    className="typed-field h-auto min-h-[3.25rem] flex-1 py-3 text-[clamp(1.05rem,2.4vw,1.5rem)] leading-snug select-all [overflow-wrap:anywhere]"
+                  >
+                    <AddressParts url={page.mcpUrl} />
+                  </p>
                   <CopyStamp value={page.mcpUrl} label="Copy address" className="min-h-[3.25rem] px-6 text-[17px] sm:shrink-0" />
                 </div>
                 <p className="mt-3 text-[15px] leading-6 text-ink-soft">Paste it into your agent as a custom connector, then sign in to your email account once.</p>
@@ -161,11 +167,7 @@ export function LandingPage({ page }: { page: LandingPageModel }) {
 
               <div className="mt-12 border-t border-dashed border-ink/50 pt-8">
                 <TubeRoute host={host} className="hidden sm:block" />
-                <ol className="space-y-2 text-[15px] leading-6 sm:hidden" aria-label="How a request travels">
-                  <li><span className="font-semibold">Your agent</span> asks for something.</li>
-                  <li><span className="font-semibold">mailboxer</span> at <span className="font-mono">{host}</span> passes it on.</li>
-                  <li><span className="font-semibold">Your mail, calendar, and contacts</span> answer directly.</li>
-                </ol>
+                <TubeRouteVertical host={host} className="mx-auto max-w-[22rem] sm:hidden" />
               </div>
             </div>
           </section>
@@ -200,7 +202,7 @@ export function LandingPage({ page }: { page: LandingPageModel }) {
             </Row>
 
             <Row id="self-host" title="Host it yourself">
-              <p className="text-[17px] leading-7">The source is on GitHub and deploys to your own Cloudflare account, so your password never leaves infrastructure you control.</p>
+              <p className="text-[17px] leading-7">The source is on GitHub and deploys to your own Cloudflare account, so your password is stored only on infrastructure you control.</p>
               <a href={SELF_HOST_URL} target="_blank" rel="noreferrer" className="mt-4 inline-block text-[17px] font-semibold underline">Read the self-hosting guide</a>
             </Row>
           </div>
