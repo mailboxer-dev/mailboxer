@@ -1,10 +1,9 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
-import { createMcpHandler } from "agents/mcp/server";
 import { credentialAuthHandler } from "./auth";
 import { logFailure } from "./diagnostics";
 import { READINESS_PATH, readinessResponse } from "./health";
-import { createMailServer } from "./mail-server";
+import { createMailMcpHandler } from "./mcp-handler";
 import { logEvent, recordMetric, routeBucket } from "./telemetry";
 import { withSpan } from "./tracing";
 import { restrictPropsToTokenScope, RESOURCE_SCOPES, type AppEnv, type AuthProps } from "./types";
@@ -12,21 +11,14 @@ import { restrictPropsToTokenScope, RESOURCE_SCOPES, type AppEnv, type AuthProps
 export class MailMcpApi extends WorkerEntrypoint<AppEnv, AuthProps> {
   fetch(request: Request): Promise<Response> {
     const props = this.ctx.props;
-    const handler = createMcpHandler(
-      () => createMailServer(this.env, props),
-      {
-        route: "/mcp",
-        legacy: "stateless",
-        authContext: { props: { ...props } },
-      },
-    );
+    const handler = createMailMcpHandler(this.env, props);
     return withSpan(
       "mcp.request",
       {
         "http.request.method": request.method,
         "url.path": new URL(request.url).pathname,
       },
-      () => handler(request, this.env, this.ctx),
+      () => handler(request),
     );
   }
 }
