@@ -51,6 +51,8 @@ export type AppEnv = Omit<Env, "METRICS" | "CF_VERSION_METADATA" | "AUTH_RATE_LI
   CONTACT_EMAIL?: string;
   /** Optional `v=MCPv1; k=…; p=…` record proving domain ownership to the official MCP Registry. */
   MCP_REGISTRY_AUTH?: string;
+  /** Optional OpenAI Apps domain verification token, served at /.well-known/openai-apps-challenge. */
+  OPENAI_APPS_CHALLENGE?: string;
 };
 
 export type OAuthEnv = AppEnv & { OAUTH_PROVIDER: OAuthHelpers };

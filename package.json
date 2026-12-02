@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "A stateless single-account Email MCP server on Cloudflare Workers with an iCloud preset and custom IMAP/SMTP support.",
+  "description": "Connect your email, calendars and contacts to any agent through an MCP server on your own Cloudflare account. iCloud works out of the box; other IMAP, SMTP, CalDAV and CardDAV providers are discovered automatically.",
   "scripts": {
     "build:ui": "vite build",
     "dev:ui": "vite",
@@ -20,13 +20,13 @@
   "cloudflare": {
     "bindings": {
       "OAUTH_KV": {
-        "description": "OAuth sessions, tokens, and encrypted account details. Give this shared namespace a unique name such as `<worker-name>-oauth`."
+        "description": "OAuth grants and encrypted account settings. Create a new namespace with a unique name such as `<worker-name>-oauth`."
       },
       "METRICS": {
         "description": "Workers Analytics Engine dataset for request and MCP tool metrics. Optional; the default `mailboxer_metrics` is created automatically."
       },
       "MAIL_CREDENTIALS_ENCRYPTION_KEY": {
-        "description": "Encryption key for stored account credentials. Generate with `openssl rand -hex 32`; do not reuse an email password."
+        "description": "Encrypts stored mail passwords. Paste the output of `openssl rand -hex 32` (at least 32 characters); do not reuse an email password. Changing it later means every account has to sign in again."
       }
     }
   },
