@@ -2,7 +2,7 @@ import type { DocumentSlug } from "./auth-ui";
 import { GUIDE_PATHS, guideAlternate } from "./guides";
 
 /** Public pages, in the order they appear in the sitemap. */
-export const DOCUMENT_SLUGS: readonly DocumentSlug[] = ["docs", "privacy", "terms", "support"];
+export const DOCUMENT_SLUGS: readonly DocumentSlug[] = ["docs", "privacy", "terms", "support", "legal"];
 
 export function robotsText(origin: string): string {
   return [

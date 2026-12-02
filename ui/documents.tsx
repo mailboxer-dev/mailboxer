@@ -1,9 +1,12 @@
 import type { DocumentPageModel, DocumentSlug, InstanceOperator } from "../src/auth-ui";
 import { Row } from "@/landing";
-import { ISSUES_URL, SELF_HOST_URL, SiteFooter, SiteHeader } from "@/site";
+import { GITHUB_URL, ISSUES_URL, SELF_HOST_URL, SiteFooter, SiteHeader } from "@/site";
 
 /** Effective date of the current privacy policy and terms. Update it whenever their text changes. */
 export const LEGAL_EFFECTIVE_DATE = "December 2, 2026";
+
+/** How long an account can go unused before its saved details are deleted. */
+export const INACTIVE_ACCOUNT_MONTHS = 12;
 
 export const DOCUMENTS: Record<DocumentSlug, { title: string; description: string }> = {
   docs: {
@@ -21,6 +24,10 @@ export const DOCUMENTS: Record<DocumentSlug, { title: string; description: strin
   support: {
     title: "Support",
     description: "How to get help with mailboxer, report a problem, or ask for your account to be deleted.",
+  },
+  legal: {
+    title: "Legal notice",
+    description: "Who publishes and hosts this mailboxer service (mentions légales).",
   },
 };
 
@@ -167,7 +174,7 @@ function DocsContent({ page, host }: { page: DocumentPageModel; host: string }) 
       <Row id="data" title="Your data">
         <div className={prose}>
           <p>Messages, events, and contacts are fetched from your provider when your agent asks for them and passed straight back. mailboxer does not keep a copy. Your sign-in details are encrypted before they are stored. The <a href="/privacy" className={link}>privacy policy</a> has the details.</p>
-          <p>To disconnect, remove the connector from your agent and revoke the app password at your provider. To delete your saved account details, see <a href="/support" className={link}>support</a>.</p>
+          <p>To disconnect, remove the connector from your agent and revoke the app password at your provider. To delete your saved account details, see <a href="/support" className={link}>support</a>. Accounts unused for {INACTIVE_ACCOUNT_MONTHS} months are deleted automatically.</p>
         </div>
       </Row>
 
@@ -197,20 +204,24 @@ function PrivacyContent({ page, host }: { page: DocumentPageModel; host: string 
           <li>mailboxer stores your email address, the server settings for your account, and the password you give it, encrypted.</li>
           <li>It does not keep copies of your messages, events, or contacts. It reads them from your provider when your agent asks and passes them back.</li>
           <li>It does not sell your data, show ads, build profiles, or use your data to train AI models.</li>
-          <li>You can ask for your saved details to be deleted at any time.</li>
+          <li>You can ask for your saved details to be deleted at any time. They are also deleted automatically after {INACTIVE_ACCOUNT_MONTHS} months without use.</li>
         </ul>
       </Row>
 
       <Row title="Who is responsible">
         <div className={prose}>
-          <p>This policy covers the mailboxer service at <Typed>{host}</Typed>. It is run by {who}, who decides how this data is handled. You can reach them at <Contact operator={page.operator} />.</p>
+          <p>This policy covers the mailboxer service at <Typed>{host}</Typed>. It is run by {who}, the data controller, who decides how this data is handled. You can reach them at <Contact operator={page.operator} />.</p>
+          {page.operator.registration || page.operator.address ? (
+            <p>{[page.operator.name, page.operator.registration, page.operator.address].filter(Boolean).join(", ")}. See the <a href="/legal" className={link}>legal notice</a>.</p>
+          ) : null}
           <p>mailboxer is open-source software. Someone else's copy at another address is run by them, under their own policy.</p>
         </div>
       </Row>
 
       <Row title="What is stored">
         <div className={prose}>
-          <p><span className="font-semibold">Your account details.</span> Your email address, a label for the account, the services you turned on, your sign-in names, server names, ports and addresses, and your password or app password. They are encrypted with AES-256-GCM before they are saved, using a key only this server holds, and stored in Cloudflare Workers KV. A separate lookup entry uses a keyed hash of your email address, not the address itself. These details are kept until you ask for them to be deleted.</p>
+          <p><span className="font-semibold">Your account details.</span> Your email address, a label for the account, the services you turned on, your sign-in names, server names, ports and addresses, and your password or app password. They are encrypted with AES-256-GCM before they are saved, using a key only this server holds, and stored in Cloudflare Workers KV. A separate lookup entry uses a keyed hash of your email address, not the address itself.</p>
+          <p><span className="font-semibold">How long.</span> Your account details are kept while you use the service. They are deleted when you ask, or automatically after {INACTIVE_ACCOUNT_MONTHS} months without use, meaning no sign-in and no request from a connected agent. Everything issued to your agent for that account is deleted with them. The date your account was last used is stored to apply this rule.</p>
           <p><span className="font-semibold">Sign-in in progress.</span> While you sign in, the details you have entered so far are kept, encrypted, for up to 10 minutes, together with a short-lived cookie that ties the steps together.</p>
           <p><span className="font-semibold">Connections to your agent.</span> When your agent connects, it registers with this server, which stores its name and return address. Your agent receives access tokens, which expire after an hour, and a refresh token, which expires after 30 days without use. Tokens are stored as hashes.</p>
           <p><span className="font-semibold">Protection against password guessing.</span> A counter of failed sign-in attempts, keyed by a hash of the email address, is kept for 15 minutes. Sign-in requests are also limited per IP address.</p>
@@ -242,6 +253,13 @@ function PrivacyContent({ page, host }: { page: DocumentPageModel; host: string 
         <p className="mt-4 text-[17px] leading-7">Data is not sold or shared with anyone else, except where the law requires it.</p>
       </Row>
 
+      <Row title="Transfers outside the European Union">
+        <div className={prose}>
+          <p>Cloudflare, Inc. is based in the United States and runs the service on its global network, so your data can be processed outside the European Union. These transfers rely on Cloudflare's certification under the EU-U.S. Data Privacy Framework and on the European Commission's standard contractual clauses in Cloudflare's <a href="https://www.cloudflare.com/cloudflare-customer-dpa/" target="_blank" rel="noreferrer" className={link}>data processing addendum</a>.</p>
+          <p>Your email provider and the AI agent you connect may also be outside the European Union. You choose them, and their own terms apply.</p>
+        </div>
+      </Row>
+
       <Row title="Why it is used">
         <p className="text-[17px] leading-7">Your details are used only to give your agent the access you asked for and to keep the service secure and working. Under the GDPR, this is necessary to provide the service you requested (Article 6(1)(b)), and logs are kept for the legitimate interest of running a secure service (Article 6(1)(f)).</p>
       </Row>
@@ -251,14 +269,14 @@ function PrivacyContent({ page, host }: { page: DocumentPageModel; host: string 
           <ul className={list}>
             <li>Stop access at any time by removing the connector from your agent, or by revoking the app password at your provider. Revoking the password stops mailboxer immediately.</li>
             <li>Change the services or settings for your account by connecting again from your agent.</li>
-            <li>Ask for a copy of your saved details, or for them to be corrected or deleted, by contacting <Contact operator={page.operator} />. Deletion is done within 30 days.</li>
+            <li>Ask for a copy of your saved details in a portable format, or for them to be corrected or deleted, by contacting <Contact operator={page.operator} />. Requests are answered within one month, and deletion is done within that time.</li>
           </ul>
           <p>If you are in the European Union or the United Kingdom, you also have the right to object, to restrict processing, and to complain to your data protection authority. In France, that is the CNIL.</p>
         </div>
       </Row>
 
       <Row title="Security">
-        <p className="text-[17px] leading-7">Connections to this server and to your provider are encrypted. Saved sign-in details are encrypted at rest. Sign-in attempts are limited to slow down password guessing. No system is perfectly secure: if a breach affected your data, you would be told without undue delay.</p>
+        <p className="text-[17px] leading-7">Connections to this server and to your provider are encrypted. Saved sign-in details are encrypted at rest. Sign-in attempts are limited to slow down password guessing. No system is perfectly secure: if a breach put your data at risk, the CNIL would be notified within 72 hours and you would be told without undue delay.</p>
       </Row>
 
       <Row title="Children">
@@ -302,7 +320,7 @@ function TermsContent({ page, host }: { page: DocumentPageModel; host: string })
       </Row>
 
       <Row title="Ending access">
-        <p className="text-[17px] leading-7">You can stop at any time by removing the connector and revoking your app password, and ask for your details to be deleted through <a href="/support" className={link}>support</a>. Access may be suspended for an account that breaks these terms or puts the service at risk.</p>
+        <p className="text-[17px] leading-7">You can stop at any time by removing the connector and revoking your app password, and ask for your details to be deleted through <a href="/support" className={link}>support</a>. An account unused for {INACTIVE_ACCOUNT_MONTHS} months is deleted automatically. Access may be suspended for an account that breaks these terms or puts the service at risk.</p>
       </Row>
 
       <Row title="Warranty and liability">
@@ -318,6 +336,40 @@ function TermsContent({ page, host }: { page: DocumentPageModel; host: string })
 
       <Row title="Changes and law">
         <p className="text-[17px] leading-7">These terms may be updated; the new version is posted on this page with a new date, and continuing to use the service means you accept it. They are governed by French law. This version takes effect on {LEGAL_EFFECTIVE_DATE}.</p>
+      </Row>
+    </>
+  );
+}
+
+/* ---------- Legal notice ---------- */
+
+function LegalContent({ page, host }: { page: DocumentPageModel; host: string }) {
+  const operator = page.operator;
+  return (
+    <>
+      <Row title="Publisher">
+        <div className={prose}>
+          {operator.name ? (
+            <p>The service at <Typed>{host}</Typed> is published by <span className="font-semibold">{operator.name}</span>{operator.registration ? <>, {operator.registration}</> : null}.</p>
+          ) : (
+            <p>The service at <Typed>{host}</Typed> is published by the person who runs it. mailboxer is open-source software that anyone can run.</p>
+          )}
+          {operator.address ? <p>Registered office: {operator.address}</p> : null}
+          {operator.email ? <p>Contact: <Contact operator={operator} /></p> : null}
+          {operator.publicationDirector ? <p>Publication director: {operator.publicationDirector}</p> : null}
+        </div>
+      </Row>
+
+      <Row title="Host">
+        <p className="text-[17px] leading-7">Cloudflare, Inc., 101 Townsend Street, San Francisco, CA 94107, United States. Telephone +1 650 319 8930. <a href="https://www.cloudflare.com" target="_blank" rel="noreferrer" className={link}>cloudflare.com</a></p>
+      </Row>
+
+      <Row title="Personal data">
+        <p className="text-[17px] leading-7">How personal data is handled, and how to exercise your rights, is described in the <a href="/privacy" className={link}>privacy policy</a>.</p>
+      </Row>
+
+      <Row title="Source code">
+        <p className="text-[17px] leading-7">The software behind this service is open source. Its code and license are on <a href={GITHUB_URL} target="_blank" rel="noreferrer" className={link}>GitHub</a>.</p>
       </Row>
     </>
   );
@@ -367,6 +419,7 @@ export function DocumentPage({ page }: { page: DocumentPageModel }) {
           {page.slug === "privacy" ? <PrivacyContent page={page} host={host} /> : null}
           {page.slug === "terms" ? <TermsContent page={page} host={host} /> : null}
           {page.slug === "support" ? <SupportContent page={page} host={host} /> : null}
+          {page.slug === "legal" ? <LegalContent page={page} host={host} /> : null}
         </main>
         <SiteFooter host={host} />
       </div>

@@ -49,6 +49,12 @@ export type AppEnv = Omit<Env, "METRICS" | "CF_VERSION_METADATA" | "AUTH_RATE_LI
   OPERATOR_NAME?: string;
   /** Optional contact address for support, privacy and deletion requests. */
   CONTACT_EMAIL?: string;
+  /** Optional legal form, share capital and registration number, shown on /legal. */
+  OPERATOR_REGISTRATION?: string;
+  /** Optional registered office address, shown on /legal and /privacy. */
+  OPERATOR_ADDRESS?: string;
+  /** Optional name of the person responsible for the site's content, shown on /legal. */
+  PUBLICATION_DIRECTOR?: string;
   /** Optional `v=MCPv1; k=…; p=…` record proving domain ownership to the official MCP Registry. */
   MCP_REGISTRY_AUTH?: string;
   /** Optional OpenAI Apps domain verification token, served at /.well-known/openai-apps-challenge. */

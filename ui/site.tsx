@@ -7,8 +7,8 @@ const linkClass = "text-ink-soft underline-offset-4 hover:text-ink hover:underli
 type SiteLang = "en" | "fr";
 
 const SITE_TEXT = {
-  en: { home: "mailboxer home", docs: "Docs", selfHost: "Host it yourself", runsAt: "This mailboxer runs at", providers: "Providers", providersPath: "/connect", support: "Support", privacy: "Privacy", terms: "Terms" },
-  fr: { home: "Accueil mailboxer", docs: "Docs", selfHost: "L'héberger soi-même", runsAt: "Ce mailboxer tourne sur", providers: "Fournisseurs", providersPath: "/fr/connecter", support: "Support", privacy: "Confidentialité", terms: "Conditions" },
+  en: { home: "mailboxer home", docs: "Docs", selfHost: "Host it yourself", runsAt: "This mailboxer runs at", providers: "Providers", providersPath: "/connect", support: "Support", privacy: "Privacy", terms: "Terms", legal: "Legal notice" },
+  fr: { home: "Accueil mailboxer", docs: "Docs", selfHost: "L'héberger soi-même", runsAt: "Ce mailboxer tourne sur", providers: "Fournisseurs", providersPath: "/fr/connecter", support: "Support", privacy: "Confidentialité", terms: "Conditions", legal: "Mentions légales" },
 } as const;
 
 /** Logo and primary links. `onLanding` keeps in-page anchors on the landing page. */
@@ -39,6 +39,7 @@ export function SiteFooter({ host, lang = "en" }: { host: string; lang?: SiteLan
         <a href="/support" className={linkClass}>{text.support}</a>
         <a href="/privacy" className={linkClass}>{text.privacy}</a>
         <a href="/terms" className={linkClass}>{text.terms}</a>
+        <a href="/legal" className={linkClass}>{text.legal}</a>
       </nav>
     </footer>
   );

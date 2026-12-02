@@ -57,6 +57,9 @@ Secrets are set in the Cloudflare dashboard (**Workers & Pages > your Worker > S
 | `MAIL_CREDENTIALS_ENCRYPTION_KEY` | Yes | Encrypts stored mail passwords and signs sign-in state. At least 32 characters; generate it with `openssl rand -hex 32`. Changing it makes every stored password unreadable, so each account then has to sign in again. |
 | `OPERATOR_NAME` | No | Your name or your organisation's, shown as the operator on the privacy, terms and support pages. |
 | `CONTACT_EMAIL` | No | Address for support, privacy and deletion requests, shown on the same pages. |
+| `OPERATOR_REGISTRATION` | No | Legal form, share capital and registration number, shown on the legal notice at `/legal`. |
+| `OPERATOR_ADDRESS` | No | Registered office, shown on the legal notice. |
+| `PUBLICATION_DIRECTOR` | No | Publication director, shown on the legal notice. |
 | `MCP_REGISTRY_AUTH` | No | Only for a public listing in the MCP Registry, see [below](#listing-in-the-mcp-registry). |
 | `OPENAI_APPS_CHALLENGE` | No | Only for publishing an app in ChatGPT: the domain verification token OpenAI gives you, served at `/.well-known/openai-apps-challenge`. |
 
@@ -246,9 +249,13 @@ The validation job is read-only and does not persist GitHub credentials while it
 
 ### Public pages and operator details
 
-Every instance serves its own documentation, privacy policy, terms, and support pages at `/docs`, `/privacy`, `/terms`, and `/support`, plus `/robots.txt` and `/sitemap.xml`. The landing page and these pages are rendered on the server, so they can be read without JavaScript.
+Every instance serves its own documentation, privacy policy, terms, support and legal notice pages at `/docs`, `/privacy`, `/terms`, `/support`, and `/legal`, plus `/robots.txt` and `/sitemap.xml`. The landing page and these pages are rendered on the server, so they can be read without JavaScript.
 
-The legal pages describe what the software stores. Set `OPERATOR_NAME` and `CONTACT_EMAIL` (see [Settings](#settings)) to name yourself as the operator and give an address for support and deletion requests. Without them, the pages refer to "the person who runs" the instance's host and show no contact address. Review the policy and terms before offering your instance to other people: you are responsible for how it handles their data.
+The legal pages describe what the software stores. Set `OPERATOR_NAME` and `CONTACT_EMAIL` (see [Settings](#settings)) to name yourself as the operator and give an address for support and deletion requests. For the legal notice at `/legal`, also set `OPERATOR_REGISTRATION`, `OPERATOR_ADDRESS` and `PUBLICATION_DIRECTOR`. Without them, the pages refer to "the person who runs" the instance's host and show no contact address. Review the policy and terms before offering your instance to other people: you are responsible for how it handles their data.
+
+### Data retention
+
+A daily cron trigger deletes accounts that have not been used for 365 days: no sign-in and no token issued or refreshed for a connected agent. Deleting an account removes its encrypted record, its address index entry, and every OAuth grant and token issued for it. Accounts saved before this existed start their year on the first run. The same job deletes keys left by earlier versions that no code reads (`mail:account-vault:v2:*`, `mail:account-index:v2:*`, `mail:account-email-index:v2:*`).
 
 ### Listing in the MCP Registry
 

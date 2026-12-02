@@ -26,6 +26,7 @@ import { connectionNameFromResource } from "./connections";
 import { documentPageModel, isDocumentSlug, renderDocumentHtml, renderGuideHtml, renderLandingHtml } from "../ui/server";
 import { guidePageModel } from "./guides";
 import { DOCUMENT_SLUGS, robotsText, sitemapXml } from "./site";
+import { touchAccountActivity } from "./retention";
 import { MailCredentialError } from "./credentials";
 import { logFailure } from "./diagnostics";
 import { AccountDiscoveryError, discoverAccountSettings, UnsupportedProviderError } from "./discovery";
@@ -765,6 +766,7 @@ async function completeAuthorization(
   const action = requestedAction;
   async function finishAuthorization(draft: AccountDraft, options: { claimAddress?: boolean } = {}): Promise<Response> {
     const committed = await commitAccountDraft(env, draft, options);
+    await touchAccountActivity(env, committed.userId);
     try {
       const result = await env.OAUTH_PROVIDER.completeAuthorization({
         request: stored!.request, userId: committed.userId, metadata: { clientName: stored!.clientName },
@@ -910,11 +912,18 @@ async function completeAuthorization(
 
 /** Optional operator details shown on the legal and support pages. */
 function instanceOperator(env: OAuthEnv): InstanceOperator {
-  const name = env.OPERATOR_NAME?.trim();
-  const email = env.CONTACT_EMAIL?.trim();
+  const text = (value: string | undefined) => value?.trim().slice(0, 300) || undefined;
+  const name = text(env.OPERATOR_NAME);
+  const email = text(env.CONTACT_EMAIL);
+  const registration = text(env.OPERATOR_REGISTRATION);
+  const address = text(env.OPERATOR_ADDRESS);
+  const publicationDirector = text(env.PUBLICATION_DIRECTOR);
   return {
     ...(name ? { name } : {}),
     ...(email && /^[^\s@<>"]+@[^\s@<>"]+$/u.test(email) ? { email } : {}),
+    ...(registration ? { registration } : {}),
+    ...(address ? { address } : {}),
+    ...(publicationDirector ? { publicationDirector } : {}),
   };
 }
 
