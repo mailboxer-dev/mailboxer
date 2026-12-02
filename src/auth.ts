@@ -28,6 +28,7 @@ import { getCredentialsEncryptionSecret } from "./config";
 import { MailCredentialError } from "./credentials";
 import { logFailure } from "./diagnostics";
 import { AccountDiscoveryError, discoverAccountSettings } from "./discovery";
+import { LLMS_TXT_PATH, llmsTxt } from "./llms";
 import {
   allowSignInAttempt,
   clearAccountFailures,
@@ -1095,6 +1096,12 @@ export function createCredentialAuthHandler(dependencies: CredentialAuthDependen
               agentSetupPrompt(landingPageModel(request)),
               "text/markdown; charset=utf-8",
             );
+          }
+          return methodNotAllowed("GET, HEAD");
+        }
+        if (url.pathname === LLMS_TXT_PATH) {
+          if (request.method === "GET" || request.method === "HEAD") {
+            return publicTextResponse(request, llmsTxt(landingPageModel(request)), "text/markdown; charset=utf-8");
           }
           return methodNotAllowed("GET, HEAD");
         }

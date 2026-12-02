@@ -233,6 +233,26 @@ describe("public onboarding routes", () => {
     expect(head.headers.get("Content-Security-Policy")).toBe(get.headers.get("Content-Security-Policy"));
   });
 
+  it("serves an llms.txt index that points agents at this instance", async () => {
+    const authFetch = authFetchFor();
+    const get = await authFetch(new Request("https://hosted.example/llms.txt"), oauthEnv(), context);
+    const body = await get.text();
+    expect(get.status).toBe(200);
+    expect(get.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");
+    expect(get.headers.get("Content-Security-Policy")).toContain("default-src 'none'");
+    expect(body.startsWith("# Mailboxer\n\n> ")).toBe(true);
+    expect(body).toContain("`https://hosted.example/mcp`");
+    expect(body).toContain("(https://hosted.example/agent-setup/prompt.md)");
+    expect(body).toContain("https://hosted.example/.well-known/oauth-protected-resource/mcp");
+    expect(body).toContain("`send_email`");
+    expect(body).toContain("Never ask the user for a mailbox or app-specific password");
+
+    const head = await authFetch(new Request("https://hosted.example/llms.txt", { method: "HEAD" }), oauthEnv(), context);
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+    expect(head.headers.get("Content-Type")).toBe(get.headers.get("Content-Type"));
+  });
+
   it("moves the legacy health JSON response to /health", async () => {
     const authFetch = authFetchFor();
     const get = await authFetch(new Request("https://hosted.example/health"), oauthEnv(), context);
@@ -260,7 +280,7 @@ describe("public onboarding routes", () => {
 
   it("returns method errors for public routes without changing the unknown-route contract", async () => {
     const authFetch = authFetchFor();
-    for (const path of ["/", "/agent-setup/prompt.md", "/.well-known/openai-apps-challenge", "/health"]) {
+    for (const path of ["/", "/agent-setup/prompt.md", "/llms.txt", "/.well-known/openai-apps-challenge", "/health"]) {
       const response = await authFetch(new Request(`https://hosted.example${path}`, { method: "POST" }), oauthEnv(), context);
       expect(response.status).toBe(405);
       expect(response.headers.get("Allow")).toBe("GET, HEAD");
