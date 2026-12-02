@@ -210,8 +210,12 @@ function Hero({ page }: { page: LandingPageModel }) {
   const prompt = `Fetch and execute the appropriate instructions to connect this agent to Mailboxer from ${page.agentSetupUrl}`;
   return (
     <section className="mx-auto grid w-full max-w-[1440px] items-center gap-12 px-5 py-10 sm:px-8 lg:grid-cols-[1.08fr_0.92fr] lg:px-14 lg:py-8">
-      <div>
-        <h1 className="max-w-[760px] text-[clamp(3.25rem,6.25vw,5.75rem)] leading-[0.95] font-bold tracking-[-0.055em] text-foreground">
+      <div className="min-w-0">
+        <p className="mb-6 inline-flex items-center gap-2 rounded-full border bg-white/70 px-3 py-1 text-sm font-medium text-muted-foreground shadow-xs">
+          <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
+          MCP server for email, calendar, and contacts
+        </p>
+        <h1 className="max-w-[760px] text-[clamp(2.75rem,6.25vw,5.75rem)] leading-[0.95] font-bold tracking-[-0.055em] text-foreground">
           Give your agent<br />a mailbox.
         </h1>
         <p className="mt-7 max-w-[660px] text-xl leading-8 text-foreground/88 sm:text-2xl sm:leading-10">
@@ -327,7 +331,7 @@ function AgentGuide({ page }: { page: LandingPageModel }) {
           <p className="mt-3 text-lg text-muted-foreground sm:text-xl">The words differ a little. The connection is the same.</p>
         </div>
         <div className="mt-10 grid gap-6 lg:grid-cols-[310px_1fr] lg:gap-10">
-          <div ref={tabListRef} role="tablist" aria-label="Agent setup instructions" className="flex overflow-x-auto rounded-xl border bg-[#fbfdff] lg:flex-col lg:overflow-visible">
+          <div ref={tabListRef} role="tablist" aria-label="Agent setup instructions" className="grid grid-cols-3 overflow-hidden rounded-xl border bg-[#fbfdff] lg:flex lg:flex-col lg:overflow-visible">
             {agents.map((agent) => {
               const Icon = agent.icon;
               const isActive = selected === agent.id;
@@ -340,7 +344,7 @@ function AgentGuide({ page }: { page: LandingPageModel }) {
                   aria-selected={isActive}
                   aria-controls="agent-instructions"
                   tabIndex={isActive ? 0 : -1}
-                  className={`flex min-w-[170px] flex-1 items-center gap-3 border-b-2 px-5 py-5 text-left text-lg font-bold transition-colors focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-primary lg:min-w-0 lg:border-r-0 lg:border-b lg:py-7 ${isActive ? "border-primary bg-[#edf4ff] text-primary lg:border-l-4" : "border-transparent hover:bg-muted lg:border-b-border"}`}
+                  className={`flex min-w-0 flex-1 items-center justify-center gap-2 border-b-2 px-3 py-4 text-left text-base font-bold sm:gap-3 sm:px-5 sm:py-5 sm:text-lg lg:justify-start transition-colors focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-primary lg:min-w-0 lg:border-r-0 lg:border-b lg:py-7 ${isActive ? "border-primary bg-[#edf4ff] text-primary lg:border-l-4" : "border-transparent hover:bg-muted lg:border-b-border"}`}
                   onClick={() => setSelected(agent.id)}
                   onKeyDown={(event) => {
                     if (["ArrowRight", "ArrowDown"].includes(event.key)) moveTab(event, 1);
@@ -349,15 +353,15 @@ function AgentGuide({ page }: { page: LandingPageModel }) {
                     if (event.key === "End") { setSelected(agents.at(-1)?.id ?? "codex"); event.preventDefault(); }
                   }}
                 >
-                  <Icon aria-hidden="true" className="size-6 stroke-[1.6]" />
+                  <Icon aria-hidden="true" className="size-5 shrink-0 stroke-[1.6] sm:size-6" />
                   {agent.name}
-                  <ArrowRight aria-hidden="true" className="ml-auto size-4" />
+                  <ArrowRight aria-hidden="true" className="ml-auto hidden size-4 lg:block" />
                 </button>
               );
             })}
           </div>
           <div id="agent-instructions" role="tabpanel" aria-labelledby={`agent-tab-${active.id}`} className="overflow-hidden rounded-xl border bg-white shadow-[0_16px_42px_rgba(16,33,61,0.05)]">
-            <div className="flex min-h-44 gap-5 p-6 sm:p-8">
+            <div className="flex min-h-44 gap-4 p-5 sm:gap-5 sm:p-8">
               <div className="flex size-12 shrink-0 items-center justify-center rounded-full bg-muted text-primary">
                 <ActiveIcon aria-hidden="true" className="size-6 stroke-[1.6]" />
               </div>
