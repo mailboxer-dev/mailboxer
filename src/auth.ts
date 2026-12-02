@@ -39,6 +39,8 @@ import {
 import type { DiscoveredAccountSettings } from "./discovery/types";
 import {
   RESOURCE_SCOPES,
+  SERVER_NAME,
+  SERVER_VERSION,
   type OAuthEnv,
   type StoredMailAccount,
 } from "./types";
@@ -981,7 +983,7 @@ export function createCredentialAuthHandler(dependencies: CredentialAuthDependen
         }
         if (url.pathname === "/health") {
           if (request.method === "GET" || request.method === "HEAD") {
-            return publicJsonResponse(request, { name: "email-mcp", endpoint: "/mcp", status: "ok" });
+            return publicJsonResponse(request, { name: SERVER_NAME, version: SERVER_VERSION, endpoint: "/mcp", status: "ok" });
           }
           return methodNotAllowed("GET, HEAD");
         }

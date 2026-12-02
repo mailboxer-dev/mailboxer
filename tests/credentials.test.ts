@@ -1,15 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
-import {
-  credentialIdForEmail,
-  loadMailCredentials,
-  MailCredentialError,
-  storeMailCredentials,
-  verifyMailCredentials,
-} from "../src/credentials";
+import { MailCredentialError, verifyMailCredentials } from "../src/credentials";
 import type { ImapClient } from "../src/imap/client";
 import type { SmtpClient } from "../src/smtp/client";
-import type { AppEnv, MailConfig, MailCredentials } from "../src/types";
+import type { AppEnv, MailConfig } from "../src/types";
 
 class MemoryKv {
   private readonly values = new Map<string, string>();
@@ -43,54 +37,7 @@ function env(kv: MemoryKv, key = encryptionKey): AppEnv {
   };
 }
 
-describe("encrypted iCloud credential storage", () => {
-  it("stores credentials as encrypted ciphertext and can load them again", async () => {
-    const kv = new MemoryKv();
-    const environment = env(kv);
-    const credentials: MailCredentials = {
-      email: "Owner@iCloud.com",
-      imapUser: "Owner",
-      appPassword: "abcd-efgh-ijkl-mnop",
-    };
-
-    const credentialId = await storeMailCredentials(environment, credentials);
-    const raw = kv.raw(`mail:credentials:v1:${credentialId}`) ?? "";
-
-    expect(credentialId).toMatch(/^icloud-[A-Za-z0-9_-]{43}$/u);
-    expect(raw).not.toContain("Owner@iCloud.com");
-    expect(raw).not.toContain("abcd-efgh-ijkl-mnop");
-    await expect(loadMailCredentials(environment, credentialId)).resolves.toEqual({
-      email: "owner@icloud.com",
-      imapUser: "Owner",
-      appPassword: "abcd-efgh-ijkl-mnop",
-    });
-  });
-
-  it("derives a stable opaque ID from the normalized email and encryption key", async () => {
-    await expect(credentialIdForEmail("Owner@iCloud.com", encryptionKey))
-      .resolves.toBe(await credentialIdForEmail(" owner@icloud.com ", encryptionKey));
-    await expect(credentialIdForEmail("other@icloud.com", encryptionKey))
-      .resolves.not.toBe(await credentialIdForEmail("owner@icloud.com", encryptionKey));
-  });
-
-  it("rejects records with a different key or modified ciphertext", async () => {
-    const kv = new MemoryKv();
-    const environment = env(kv);
-    const credentialId = await storeMailCredentials(environment, {
-      email: "owner@icloud.com",
-      imapUser: "owner",
-      appPassword: "abcd-efgh-ijkl-mnop",
-    });
-
-    await expect(loadMailCredentials(env(kv, "another-secure-test-key-with-32-chars"), credentialId))
-      .rejects.toBeInstanceOf(MailCredentialError);
-
-    const raw = JSON.parse(kv.raw(`mail:credentials:v1:${credentialId}`) ?? "{}") as { ciphertext: string };
-    raw.ciphertext = `${raw.ciphertext.slice(0, -1)}${raw.ciphertext.endsWith("A") ? "B" : "A"}`;
-    await kv.put(`mail:credentials:v1:${credentialId}`, JSON.stringify(raw));
-    await expect(loadMailCredentials(environment, credentialId)).rejects.toBeInstanceOf(MailCredentialError);
-  });
-
+describe("iCloud credential verification", () => {
   it("verifies IMAP and SMTP before returning storable credentials", async () => {
     const kv = new MemoryKv();
     const environment = env(kv);

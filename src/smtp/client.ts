@@ -170,7 +170,7 @@ export class SmtpClient {
   }
 
   private async ehlo(): Promise<Set<string>> {
-    const reply = await this.command("EHLO email-mcp.invalid", 250);
+    const reply = await this.command("EHLO mailboxer.invalid", 250);
     const capabilities = new Set<string>();
     const authMechanisms = new Set<string>();
     for (const line of reply.lines) {
