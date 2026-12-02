@@ -1,6 +1,4 @@
-import { createMcpHandler } from "agents/mcp/server";
-import { createMailServer } from "./mail-server";
-import { MAX_COMPOSED_MESSAGE_BYTES, type AppEnv, type AuthProps } from "./types";
+import { MAX_COMPOSED_MESSAGE_BYTES } from "./types";
 
 /**
  * Largest MCP request body. send_email carries attachments as base64 inside
@@ -40,35 +38,25 @@ async function readBoundedText(request: Request, maxBytes: number): Promise<stri
 }
 
 /**
- * Builds the stateless MCP handler for one authenticated connection.
- *
  * The MCP SDK caps request bodies at 4 MiB, and the legacy-compatible
- * transport in `agents` does not forward `maxRequestBodySize`. POST bodies are
- * therefore read and parsed here, under MAX_MCP_REQUEST_BYTES, and handed to
+ * transport in `agents` does not forward `maxRequestBodySize`. JSON POST
+ * bodies are therefore read here, under MAX_MCP_REQUEST_BYTES, and handed to
  * the transport as `parsedBody`, which it accepts without re-reading the body.
+ *
+ * Returns null for requests that are not JSON POSTs, an error Response when
+ * the body is too large or not JSON, or the rebuilt request and parsed body.
  */
-export function createMailMcpHandler(env: AppEnv, props: AuthProps): (request: Request) => Promise<Response> {
-  const handler = createMcpHandler(
-    () => createMailServer(env, props),
-    {
-      route: "/mcp",
-      legacy: "stateless",
-      authContext: { props: { ...props } },
-      maxRequestBodySize: MAX_MCP_REQUEST_BYTES,
-    },
-  );
-  return async (request) => {
-    const isJsonPost = request.method === "POST"
-      && (request.headers.get("Content-Type") ?? "").toLowerCase().startsWith("application/json");
-    if (!isJsonPost) return handler.fetch(request);
-    const text = await readBoundedText(request, MAX_MCP_REQUEST_BYTES);
-    if (text === null) return jsonRpcError(413, -32000, `Payload Too Large: Request body must not exceed ${MAX_MCP_REQUEST_BYTES} bytes`);
-    let parsedBody: unknown;
-    try {
-      parsedBody = JSON.parse(text);
-    } catch {
-      return jsonRpcError(400, -32700, "Parse error: Invalid JSON");
-    }
-    return handler.fetch(new Request(request, { body: text }), { parsedBody });
-  };
+export async function readMcpRequestBody(request: Request): Promise<Response | null | { request: Request; parsedBody: unknown }> {
+  const isJsonPost = request.method === "POST"
+    && (request.headers.get("Content-Type") ?? "").toLowerCase().startsWith("application/json");
+  if (!isJsonPost) return null;
+  const text = await readBoundedText(request, MAX_MCP_REQUEST_BYTES);
+  if (text === null) return jsonRpcError(413, -32000, `Payload Too Large: Request body must not exceed ${MAX_MCP_REQUEST_BYTES} bytes`);
+  let parsedBody: unknown;
+  try {
+    parsedBody = JSON.parse(text);
+  } catch {
+    return jsonRpcError(400, -32700, "Parse error: Invalid JSON");
+  }
+  return { request: new Request(request, { body: text }), parsedBody };
 }

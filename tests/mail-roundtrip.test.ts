@@ -8,7 +8,7 @@ import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { commitAccountDraft, newAccountDraft } from "../src/accounts";
 import { ImapClient } from "../src/imap/client";
 import { SmtpClient } from "../src/smtp/client";
-import { createMailMcpHandler } from "../src/mcp-handler";
+import { serveMcpRequest } from "../src/mcp-endpoint";
 import { encodeBase64 } from "../src/mime";
 import type { AppEnv, MailAuthProps, StoredMailAccount } from "../src/types";
 import { imapConnector, MailStore, smtpConnector, toBinary } from "./helpers/fake-mail-server";
@@ -70,7 +70,8 @@ beforeEach(async () => {
   const vault = await commitAccountDraft(environment, newAccountDraft(account));
   const props: MailAuthProps = { userId: vault.userId, accountVersion: 3, scopes: ["mail.read", "mail.write"] };
   // The production handler, so request-size limits are exercised too.
-  const handler = createMailMcpHandler(environment, props);
+  const context = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
+  const handler = (request: Request) => serveMcpRequest(environment, props, request, context);
   const openImap = ImapClient.open.bind(ImapClient);
   const openSmtp = SmtpClient.open.bind(SmtpClient);
   vi.spyOn(ImapClient, "fromConfig").mockImplementation((config) => openImap(config, imapConnector(store)));
@@ -339,12 +340,12 @@ describe("send → receive round trip", () => {
 describe("MCP request size", () => {
   it("rejects bodies above MAX_MCP_REQUEST_BYTES with a JSON-RPC 413 before parsing", async () => {
     const { MAX_MCP_REQUEST_BYTES } = await import("../src/mcp-handler");
-    const handler = createMailMcpHandler({} as AppEnv, { userId: "u", accountVersion: 3, scopes: ["mail.write"] } as MailAuthProps);
-    const response = await handler(new Request("https://mcp.example/mcp", {
+    const context = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
+    const response = await serveMcpRequest({} as AppEnv, { userId: "u", accountVersion: 3, scopes: ["mail.write"] } as MailAuthProps, new Request("https://mcp.example/mcp", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "Content-Length": String(MAX_MCP_REQUEST_BYTES + 1) },
       body: "{}",
-    }));
+    }), context);
     expect(response.status).toBe(413);
     expect(await response.json()).toMatchObject({ error: { code: -32000 } });
   });
