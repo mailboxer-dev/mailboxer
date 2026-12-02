@@ -65,6 +65,93 @@ describe("transcript-backed IMAP socket", () => {
     }
   });
 
+  it("fetches a page of metadata with one UID FETCH, including literals, in requested order", async () => {
+    const quoted = 'Re: "quarterly" r\u00e9union';
+    const literal = new TextEncoder().encode(quoted);
+    const body = '("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 2 1 NIL NIL NIL)';
+    const socket = new TranscriptSocket(mixedChunks(
+      "* OK IMAP ready\r\n",
+      "A0001 OK LOGIN completed\r\n",
+      "* CAPABILITY IMAP4rev1\r\nA0002 OK CAPABILITY completed\r\n",
+      "* 3 EXISTS\r\nA0003 OK EXAMINE completed\r\n",
+      `* 1 FETCH (UID 10 FLAGS (\\Seen) RFC822.SIZE 100 INTERNALDATE "01-Dec-2026 10:00:00 +0000" ENVELOPE (NIL "First" NIL NIL NIL NIL NIL NIL NIL "<a@x>") BODYSTRUCTURE ${body})\r\n`,
+      "* 2 FETCH (FLAGS (\\Seen))\r\n",
+      `* 3 FETCH (UID 12 FLAGS () RFC822.SIZE 200 INTERNALDATE "02-Dec-2026 10:00:00 +0000" ENVELOPE (NIL {${literal.byteLength}}\r\n`,
+      literal,
+      ` NIL NIL NIL NIL NIL NIL NIL "<c@x>") BODYSTRUCTURE ${body})\r\n`,
+      "A0004 OK FETCH completed\r\n",
+    ));
+    const client = await ImapClient.open(config, async () => socket);
+    try {
+      const messages = await client.fetchMetadataBatch("INBOX", [12, 11, 10]);
+      expect(messages.map((message) => [message.uid, message.subject])).toEqual([[12, quoted], [10, "First"]]);
+      expect(socket.outputText()).toMatch(/A0004 UID FETCH (?:10:12|10,11,12|12,11,10|[0-9,:]+) \(UID FLAGS/u);
+      expect(socket.outputText().match(/UID FETCH/gu)).toHaveLength(1);
+      expect(socket.remainingChunks()).toBe(0);
+    } finally {
+      client.close();
+    }
+  });
+
+  it("expunges messages deleted from Trash when the server supports UIDPLUS", async () => {
+    const socket = new TranscriptSocket(mixedChunks(
+      "* OK IMAP ready\r\n",
+      "A0001 OK LOGIN completed\r\n",
+      "* CAPABILITY IMAP4rev1 UIDPLUS MOVE\r\nA0002 OK CAPABILITY completed\r\n",
+      "* LIST (\\HasNoChildren \\Trash) \"/\" \"Deleted Messages\"\r\nA0003 OK LIST completed\r\n",
+      "* 2 EXISTS\r\nA0004 OK SELECT completed\r\n",
+      "A0005 OK STORE completed\r\n",
+      "* 1 EXPUNGE\r\nA0006 OK EXPUNGE completed\r\n",
+    ));
+    const client = await ImapClient.open(config, async () => socket);
+    try {
+      expect(await client.deleteMessages("Deleted Messages", [7], false)).toBe("Deleted Messages");
+      expect(socket.outputText()).toContain("A0005 UID STORE 7 +FLAGS.SILENT (\\Deleted)");
+      expect(socket.outputText()).toContain("A0006 UID EXPUNGE 7");
+      expect(socket.remainingChunks()).toBe(0);
+    } finally {
+      client.close();
+    }
+  });
+
+  it("only flags messages deleted from Trash when UIDPLUS is missing", async () => {
+    const socket = new TranscriptSocket(mixedChunks(
+      "* OK IMAP ready\r\n",
+      "A0001 OK LOGIN completed\r\n",
+      "* CAPABILITY IMAP4rev1\r\nA0002 OK CAPABILITY completed\r\n",
+      "* LIST (\\HasNoChildren \\Trash) \"/\" \"Trash\"\r\nA0003 OK LIST completed\r\n",
+      "* 2 EXISTS\r\nA0004 OK SELECT completed\r\n",
+      "A0005 OK STORE completed\r\n",
+    ));
+    const client = await ImapClient.open(config, async () => socket);
+    try {
+      await client.deleteMessages("Trash", [7], false);
+      expect(socket.outputText()).not.toContain("EXPUNGE");
+      expect(socket.remainingChunks()).toBe(0);
+    } finally {
+      client.close();
+    }
+  });
+
+  it("appends to Sent when the server sends untagged data before the continuation", async () => {
+    const raw = new TextEncoder().encode("Subject: sent\r\n\r\nHi\r\n");
+    const socket = new TranscriptSocket(mixedChunks(
+      "* OK IMAP ready\r\n",
+      "A0001 OK LOGIN completed\r\n",
+      "* CAPABILITY IMAP4rev1\r\nA0002 OK CAPABILITY completed\r\n",
+      "* LIST (\\HasNoChildren \\Sent) \"/\" \"Sent\"\r\nA0003 OK LIST completed\r\n",
+      "* 4 EXISTS\r\n* OK [ALERT] Mailbox almost full\r\n+ Ready for literal data\r\n",
+      "A0004 OK [APPENDUID 1 9] APPEND completed\r\n",
+    ));
+    const client = await ImapClient.open(config, async () => socket);
+    try {
+      expect(await client.appendToSent(raw)).toBe("Sent");
+      expect(socket.remainingChunks()).toBe(0);
+    } finally {
+      client.close();
+    }
+  });
+
   it("uses implicit TLS for the iCloud IMAP port", () => {
     expect(imapSocketOptions(config)).toEqual({ secureTransport: "on", allowHalfOpen: false });
   });

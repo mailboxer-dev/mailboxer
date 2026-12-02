@@ -1,3 +1,5 @@
+import type { GuidePageModel } from "./guides";
+
 export type AccountFormTarget = "start";
 export type AccountFormStep = "email" | "password" | "config";
 export type AccountPreset = "icloud" | "custom";
@@ -129,7 +131,7 @@ export interface DocumentPageModel {
   operator: InstanceOperator;
 }
 
-export type UiPageModel = LandingPageModel | AuthPageModel | NoticePageModel | DocumentPageModel;
+export type UiPageModel = LandingPageModel | AuthPageModel | NoticePageModel | DocumentPageModel | GuidePageModel;
 
 function base64UrlEncodeUtf8(value: string): string {
   const bytes = new TextEncoder().encode(value);
@@ -165,6 +167,8 @@ export interface RenderUiPageOptions {
   markup?: string;
   /** Absolute canonical URL, for public pages search engines should index. */
   canonicalUrl?: string;
+  /** Translations of this page, as absolute URLs, for hreflang links. */
+  alternates?: ReadonlyArray<{ lang: string; url: string }>;
 }
 
 function pageTitle(page: UiPageModel): string {
@@ -176,7 +180,7 @@ function pageDescription(page: UiPageModel): string | undefined {
   if (page.kind === "landing") {
     return "Give your agent a mailbox. Connect your own email, calendar, and contacts to ChatGPT, Claude, Codex, or any MCP client. Works with iCloud and any IMAP, SMTP, CalDAV, or CardDAV provider. Open source.";
   }
-  if (page.kind === "document") return page.description;
+  if (page.kind === "document" || page.kind === "guide") return page.description;
   return undefined;
 }
 
@@ -184,9 +188,10 @@ export function renderUiPage(page: UiPageModel, options: RenderUiPageOptions = {
   const model = escapeAttribute(base64UrlEncodeUtf8(JSON.stringify(page)));
   const title = pageTitle(page);
   const description = pageDescription(page);
-  const isPublic = page.kind === "landing" || page.kind === "document";
-  // Documents are plain HTML; everything else needs the client bundle.
-  const needsScript = page.kind !== "document";
+  const isPublic = page.kind === "landing" || page.kind === "document" || page.kind === "guide";
+  // Documents and guides are plain HTML; everything else needs the client bundle.
+  const needsScript = page.kind !== "document" && page.kind !== "guide";
+  const lang = page.kind === "guide" ? page.lang : "en";
   const noScriptMessage = page.kind === "notice" || page.kind === "account-form"
     ? "This authorization screen requires JavaScript."
     : page.kind === "landing" && !options.markup
@@ -198,6 +203,8 @@ export function renderUiPage(page: UiPageModel, options: RenderUiPageOptions = {
     description ? `<meta name="description" content="${escapeAttribute(description)}">` : "",
     isPublic ? "" : `<meta name="robots" content="noindex">`,
     options.canonicalUrl ? `<link rel="canonical" href="${escapeAttribute(options.canonicalUrl)}">` : "",
+    ...(options.alternates ?? []).map((alternate) => `<link rel="alternate" hreflang="${escapeAttribute(alternate.lang)}" href="${escapeAttribute(alternate.url)}">`),
+    isPublic && lang !== "en" ? `<meta property="og:locale" content="fr_FR">` : "",
     isPublic ? `<meta property="og:type" content="website">` : "",
     isPublic ? `<meta property="og:site_name" content="mailboxer">` : "",
     isPublic ? `<meta property="og:title" content="${escapeAttribute(title)}">` : "",
@@ -207,7 +214,7 @@ export function renderUiPage(page: UiPageModel, options: RenderUiPageOptions = {
     isPublic ? `<meta name="twitter:card" content="summary">` : "",
   ].filter(Boolean).join("\n    ");
   return `<!doctype html>
-<html lang="en">
+<html lang="${lang}">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">

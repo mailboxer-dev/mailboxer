@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { getCredentialsEncryptionSecret, getMailConfig } from "./config";
+import { getCredentialsEncryptionSecret, icloudMailConfig } from "./config";
 import { verifyMailCredentials } from "./credentials";
 import { DavClient } from "./dav/client";
 import { logFailure } from "./diagnostics";
@@ -338,7 +338,7 @@ export async function verifyAccountSubmission(
         } : {}),
       },
     );
-    config = getMailConfig(env, verified);
+    config = icloudMailConfig(verified);
     davConfig = ICLOUD_DAV_CONFIG;
   } else {
     config = customConfig(submission);

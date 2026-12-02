@@ -19,7 +19,8 @@ export function isICloudDavHost(hostname: string, service?: "calendar" | "contac
   return /^(?:caldav|contacts|p\d+-caldav|p\d+-contacts)\.icloud\.com$/iu.test(hostname);
 }
 
-export function getMailConfig(_env: unknown, credentials: MailCredentials): MailConfig {
+/** IMAP/SMTP settings of the iCloud preset for verified iCloud credentials. */
+export function icloudMailConfig(credentials: MailCredentials): MailConfig {
   return {
     email: required(credentials.email, "iCloud email"),
     imapUser: required(credentials.imapUser, "iCloud IMAP username"),
