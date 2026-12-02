@@ -161,6 +161,9 @@ export function LandingPage({ page }: { page: LandingPageModel }) {
               <div className="mt-12 border-t border-dashed border-ink/50 pt-8">
                 <TubeRoute host={host} className="hidden sm:block" />
                 <TubeRouteVertical host={host} className="mx-auto max-w-[22rem] sm:hidden" />
+                <p className="mt-6 max-w-[40rem] text-[15px] leading-6 text-ink-soft">
+                  Your account stays with your provider: iCloud, Fastmail, Free, Orange, SFR, La Poste, GMX, or any server with IMAP. Calendar and contacts follow when the provider offers CalDAV and CardDAV.
+                </p>
               </div>
             </div>
           </section>

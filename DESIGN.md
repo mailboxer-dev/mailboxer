@@ -142,9 +142,9 @@ components:
 
 Every surface is a Paris pneumatic letter-card: blue card stock as the whole ground, a lighter printed face with a perforated top edge, a navy double frame, and form text printed in navy ink. What the person types or copies arrives as typewriter text, either on a ruled entry line or on a pasted cream telegram strip. The one action on each screen is a violet cancellation stamp. The system is a printed form, not a web app skin: flat paper, hairline rules, square corners, and a single coloured mark that says "do this".
 
-Density is calm and form-like. Sections are separated by printed rules rather than boxes; content sits on a left-label, right-content grid like the fields of a postal form. The tube-network line diagram is the one illustration, drawn in the same navy ink as the rules, with a violet capsule that runs once.
+Density is calm and form-like. Sections are separated by printed rules rather than boxes; content sits on a left-label, right-content grid like the fields of a postal form. The tube-network line diagram is the one illustration, drawn in the same navy ink as the rules, with a violet capsule that runs the route to each service in turn.
 
-Motion is mechanical and brief: the stamp presses (rotates and shrinks a little) and its new label lands like a postmark; the capsule runs the tube once on load. All of it collapses under reduced motion.
+Motion is mechanical and brief: the stamp presses (rotates and shrinks a little) and its new label lands like a postmark; a small capsule runs the route to each service in turn. All of it collapses under reduced motion.
 
 **Key Characteristics:**
 - Blue stock is the full field, never an accent.
@@ -256,7 +256,7 @@ Cream strip with typed Courier Prime text, a pasted shadow and slight rotation. 
 - **Agent tabs:** a row of printed square markers with labels; the selected one is a filled navy square with a face-coloured centre and navy label, others are empty with faded labels. Arrow, Home and End keys move between tabs.
 
 ### Tube Route (Signature)
-A line diagram of the pneumatic route: a thick navy tube from "Your agent" to "mailboxer" (with a dotted bore in the face colour), branching on curves to Mail, Calendar and Contacts stations. Station names print in Schibsted 600; hosts and agent names under them are typed. A violet capsule runs the main tube once on load (1.8s) and is hidden under reduced motion. Horizontal from sm, vertical below.
+A line diagram of the pneumatic route: a thick navy tube from "Your agent" to "mailboxer" (with a dotted bore in the face colour, captioned "MCP, one sign-in"), branching on curves to Mail, Calendar and Contacts stations, each with its protocol (IMAP + SMTP, CalDAV, CardDAV) printed under it in faded ink. Station names print in Schibsted 600; hosts and agent names under them are typed. A short violet capsule (a stroke dash, animated from the stylesheet because the CSP forbids inline styles) runs from the agent to each service in turn, 1.8s per run on a 9s loop, and is hidden under reduced motion. A faded-ink caption under the diagram names the supported providers. Horizontal from sm, vertical below.
 
 ### Named Rules
 **The Real Sequence Rule.** Numbered boxes appear only where order is real (setup steps, sign-in steps). Never number unordered lists, features or sections.
