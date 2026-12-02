@@ -1,5 +1,5 @@
 import { StrictMode, useEffect, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, hydrateRoot } from "react-dom/client";
 import type {
   AuthPageModel,
   NoticePageModel,
@@ -8,6 +8,7 @@ import type {
 } from "../src/auth-ui";
 import { decodeUiPageModel } from "../src/auth-ui";
 import { NumberBox, currentHost } from "@/components/postal";
+import { DocumentPage } from "@/documents";
 import { LandingPage } from "@/landing";
 import { cn } from "@/lib/utils";
 import "./styles.css";
@@ -744,6 +745,7 @@ function NoticePage({ page }: { page: NoticePageModel }) {
 function App({ page }: { page: UiPageModel }) {
   if (page.kind === "landing") return <LandingPage page={page} />;
   if (page.kind === "notice") return <NoticePage page={page} />;
+  if (page.kind === "document") return <DocumentPage page={page} />;
   return <AccountForm page={page} />;
 }
 
@@ -751,4 +753,7 @@ const rootElement = document.getElementById("root");
 if (!rootElement) throw new Error("Missing authorization UI root");
 const encodedModel = rootElement.dataset.page;
 const page = encodedModel ? decodeUiPageModel(encodedModel) : previewModel;
-createRoot(rootElement).render(<StrictMode><App page={page} /></StrictMode>);
+const app = <StrictMode><App page={page} /></StrictMode>;
+// The landing page arrives server-rendered; attach to that markup instead of replacing it.
+if (page.kind === "landing" && rootElement.firstElementChild) hydrateRoot(rootElement, app);
+else createRoot(rootElement).render(app);

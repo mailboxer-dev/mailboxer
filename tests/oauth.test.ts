@@ -282,9 +282,86 @@ describe("public onboarding routes", () => {
     expect(await head.text()).toBe("");
   });
 
+  it("server-renders the landing page so it can be read without JavaScript", async () => {
+    const response = await authFetchFor()(new Request("https://hosted.example/"), oauthEnv(), context);
+    const html = await response.text();
+    expect(html).toContain("Give your agent a mailbox.</h1>");
+    expect(html).toContain("https://<wbr/>hosted.example<wbr/>/mcp");
+    expect(html).toContain("<link rel=\"canonical\" href=\"https://hosted.example/\">");
+    expect(html).toContain("<meta property=\"og:title\"");
+    expect(html).toContain("href=\"/privacy\"");
+    expect(html).not.toContain("<noscript>");
+  });
+
+  it.each([
+    ["/docs", "Documentation", "send_email"],
+    ["/privacy", "Privacy policy", "AES-256-GCM"],
+    ["/terms", "Terms of service", "Acceptable use"],
+    ["/support", "Support", "open an issue on GitHub"],
+  ])("serves %s as static HTML without scripts", async (path, title, text) => {
+    const authFetch = authFetchFor();
+    const env = { ...oauthEnv(), OPERATOR_NAME: "Example Ops", CONTACT_EMAIL: "help@hosted.example" } as AppEnv;
+    const get = await authFetch(new Request(`https://hosted.example${path}`), env, context);
+    const html = await get.text();
+    expect(get.status).toBe(200);
+    expect(get.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
+    expect(html).toContain(`<title>${title} · mailboxer</title>`);
+    expect(html).toContain(text);
+    expect(html).toContain(`<link rel="canonical" href="https://hosted.example${path}">`);
+    expect(html).not.toContain("<script");
+    expect(html).not.toContain("data-page=");
+
+    const head = await authFetch(new Request(`https://hosted.example${path}`, { method: "HEAD" }), env, context);
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+  });
+
+  it("names the operator and contact address on the legal pages only when configured", async () => {
+    const authFetch = authFetchFor();
+    const configured = { ...oauthEnv(), OPERATOR_NAME: "Example Ops", CONTACT_EMAIL: "help@hosted.example" } as AppEnv;
+    const privacy = await (await authFetch(new Request("https://hosted.example/privacy"), configured, context)).text();
+    expect(privacy).toContain("Example Ops, who runs hosted.example");
+    expect(privacy).toContain("mailto:help@hosted.example");
+
+    const bare = await (await authFetch(new Request("https://self-host.example/privacy"), oauthEnv(), context)).text();
+    expect(bare).toContain("the person who runs self-host.example");
+    expect(bare).not.toContain("mailto:");
+
+    const invalid = { ...oauthEnv(), CONTACT_EMAIL: "not an address" } as AppEnv;
+    const support = await (await authFetch(new Request("https://hosted.example/support"), invalid, context)).text();
+    expect(support).not.toContain("mailto:");
+  });
+
+  it("serves robots.txt and a sitemap for the instance origin", async () => {
+    const authFetch = authFetchFor();
+    const robots = await (await authFetch(new Request("https://hosted.example/robots.txt"), oauthEnv(), context)).text();
+    expect(robots).toContain("Disallow: /authorize");
+    expect(robots).toContain("Sitemap: https://hosted.example/sitemap.xml");
+
+    const sitemap = await authFetch(new Request("https://hosted.example/sitemap.xml"), oauthEnv(), context);
+    expect(sitemap.headers.get("Content-Type")).toBe("application/xml; charset=utf-8");
+    const xml = await sitemap.text();
+    for (const path of ["/", "/docs", "/privacy", "/terms", "/support"]) {
+      expect(xml).toContain(`<loc>https://hosted.example${path}</loc>`);
+    }
+  });
+
+  it("serves the MCP Registry domain proof only when it is configured", async () => {
+    const authFetch = authFetchFor();
+    const path = "https://hosted.example/.well-known/mcp-registry-auth";
+    const missing = await authFetch(new Request(path), oauthEnv(), context);
+    expect(missing.status).toBe(404);
+
+    const record = "v=MCPv1; k=ed25519; p=AAAAC3NzaC1lZDI1NTE5AAAAIExample";
+    const configured = await authFetch(new Request(path), { ...oauthEnv(), MCP_REGISTRY_AUTH: ` ${record}\n` } as AppEnv, context);
+    expect(configured.status).toBe(200);
+    expect(configured.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
+    expect(await configured.text()).toBe(record);
+  });
+
   it("returns method errors for public routes without changing the unknown-route contract", async () => {
     const authFetch = authFetchFor();
-    for (const path of ["/", "/agent-setup/prompt.md", "/llms.txt", "/.well-known/openai-apps-challenge", "/health"]) {
+    for (const path of ["/", "/docs", "/privacy", "/terms", "/support", "/robots.txt", "/sitemap.xml", "/agent-setup/prompt.md", "/llms.txt", "/.well-known/openai-apps-challenge", "/health"]) {
       const response = await authFetch(new Request(`https://hosted.example${path}`, { method: "POST" }), oauthEnv(), context);
       expect(response.status).toBe(405);
       expect(response.headers.get("Allow")).toBe("GET, HEAD");

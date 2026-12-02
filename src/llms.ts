@@ -101,6 +101,8 @@ After registration, confirm that a server named \`mailboxer\` is present and ini
 
 ## Optional
 
+- [Documentation](${model.origin}/docs): setup steps, the full tool list, and troubleshooting for people.
+- [Privacy policy](${model.origin}/privacy), [terms](${model.origin}/terms), and [support](${model.origin}/support).
 - [Source and self-hosting](https://github.com/mailboxer-dev/mailboxer): deploy your own instance on Cloudflare Workers.
 `;
 }
