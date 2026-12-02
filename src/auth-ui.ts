@@ -12,6 +12,16 @@ export function detectAccountPreset(address: string): AccountPreset {
 
 export interface AccountFormModel {
   preset: AccountPreset;
+  /** Provider-specific password instructions, for providers Mailboxer knows. */
+  passwordGuide?: {
+    provider: string;
+    kind: "app-password" | "account-password" | "unsupported";
+    label: string;
+    text: string;
+    helpUrl: string;
+  };
+  /** The server settings came from autodetection, so the form can fold them away. */
+  detected?: boolean;
   address: string;
   services: {
     mail: boolean;
@@ -89,7 +99,31 @@ export interface NoticePageModel {
   next: string;
 }
 
-export type UiPageModel = LandingPageModel | AuthPageModel | NoticePageModel;
+export type DocumentSlug = "docs" | "privacy" | "terms" | "support";
+
+/** Who runs this instance, from the optional OPERATOR_NAME and CONTACT_EMAIL variables. */
+export interface InstanceOperator {
+  name?: string;
+  email?: string;
+}
+
+/**
+ * A static, server-rendered page: documentation, privacy policy, terms or
+ * support. Each instance serves its own copy, so the text names the instance's
+ * host and, when configured, the person who runs it.
+ */
+export interface DocumentPageModel {
+  version: 1;
+  kind: "document";
+  slug: DocumentSlug;
+  title: string;
+  description: string;
+  origin: string;
+  mcpUrl: string;
+  operator: InstanceOperator;
+}
+
+export type UiPageModel = LandingPageModel | AuthPageModel | NoticePageModel | DocumentPageModel;
 
 function base64UrlEncodeUtf8(value: string): string {
   const bytes = new TextEncoder().encode(value);
@@ -120,15 +154,52 @@ function escapeAttribute(value: string): string {
   return value.replace(/&/gu, "&amp;").replace(/"/gu, "&quot;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;");
 }
 
-export function renderUiPage(page: UiPageModel): string {
+export interface RenderUiPageOptions {
+  /** Server-rendered markup for the root element. */
+  markup?: string;
+  /** Absolute canonical URL, for public pages search engines should index. */
+  canonicalUrl?: string;
+}
+
+function pageTitle(page: UiPageModel): string {
+  if (page.kind === "landing") return "mailboxer: give your agent a mailbox";
+  return `${page.title} · mailboxer`;
+}
+
+function pageDescription(page: UiPageModel): string | undefined {
+  if (page.kind === "landing") {
+    return "Give your agent a mailbox. Connect your own email, calendar, and contacts to ChatGPT, Claude, Codex, or any MCP client. Works with iCloud and any IMAP, SMTP, CalDAV, or CardDAV provider. Open source.";
+  }
+  if (page.kind === "document") return page.description;
+  return undefined;
+}
+
+export function renderUiPage(page: UiPageModel, options: RenderUiPageOptions = {}): string {
   const model = escapeAttribute(base64UrlEncodeUtf8(JSON.stringify(page)));
-  const title = page.kind === "landing" ? "mailboxer: give your agent a mailbox" : `${page.title} · mailboxer`;
-  const description = page.kind === "landing"
-    ? "Give your agent a mailbox. Connect your email, calendar, and contacts to ChatGPT, Claude, or Codex with mailboxer."
-    : undefined;
-  const noScriptMessage = page.kind === "landing"
-    ? "This onboarding page requires JavaScript."
-    : "This authorization screen requires JavaScript.";
+  const title = pageTitle(page);
+  const description = pageDescription(page);
+  const isPublic = page.kind === "landing" || page.kind === "document";
+  // Documents are plain HTML; everything else needs the client bundle.
+  const needsScript = page.kind !== "document";
+  const noScriptMessage = page.kind === "notice" || page.kind === "account-form"
+    ? "This authorization screen requires JavaScript."
+    : page.kind === "landing" && !options.markup
+      ? "This onboarding page requires JavaScript."
+      : "";
+  const origin = "origin" in page ? page.origin : undefined;
+  const socialImage = origin ? new URL("/mailboxer-logo.png", origin).toString() : undefined;
+  const meta = [
+    description ? `<meta name="description" content="${escapeAttribute(description)}">` : "",
+    isPublic ? "" : `<meta name="robots" content="noindex">`,
+    options.canonicalUrl ? `<link rel="canonical" href="${escapeAttribute(options.canonicalUrl)}">` : "",
+    isPublic ? `<meta property="og:type" content="website">` : "",
+    isPublic ? `<meta property="og:site_name" content="mailboxer">` : "",
+    isPublic ? `<meta property="og:title" content="${escapeAttribute(title)}">` : "",
+    isPublic && description ? `<meta property="og:description" content="${escapeAttribute(description)}">` : "",
+    isPublic && options.canonicalUrl ? `<meta property="og:url" content="${escapeAttribute(options.canonicalUrl)}">` : "",
+    isPublic && socialImage ? `<meta property="og:image" content="${escapeAttribute(socialImage)}">` : "",
+    isPublic ? `<meta name="twitter:card" content="summary">` : "",
+  ].filter(Boolean).join("\n    ");
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -136,15 +207,15 @@ export function renderUiPage(page: UiPageModel): string {
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light">
     <meta name="theme-color" content="#c9dcee">
-    ${description ? `<meta name="description" content="${escapeAttribute(description)}">` : ""}
+    ${meta}
     <title>${escapeAttribute(title)}</title>
     <link rel="icon" type="image/png" href="/favicon.png">
     <link rel="stylesheet" href="/style.css">
   </head>
   <body>
-    <div id="root" data-page="${model}"></div>
-    <noscript>${noScriptMessage}</noscript>
-    <script type="module" src="/auth.js"></script>
+    <div id="root"${needsScript ? ` data-page="${model}"` : ""}>${options.markup ?? ""}</div>
+    ${noScriptMessage ? `<noscript>${noScriptMessage}</noscript>` : ""}
+    ${needsScript ? `<script type="module" src="/auth.js"></script>` : ""}
   </body>
 </html>`;
 }

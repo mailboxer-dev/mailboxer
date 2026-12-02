@@ -3,7 +3,8 @@ import { withSpan } from "../tracing";
 import { AutoconfigParseError, parseThunderbirdAutoconfig } from "./autoconfig";
 import { optionalDnsLookup, selectedSrv, type DnsLookupResult } from "./doh";
 import { decodeDiscoveryText, discoveryFetch, DiscoveryHttpError, publicHttpsUrl, resolveDavWellKnown } from "./http";
-import { domainFromAddress, exactProviderSettings, publicMailHostname, settingsForMx } from "./providers";
+import { knownProviderForAddress, type KnownProvider } from "./known-providers";
+import { domainFromAddress, exactProviderSettings, localPartFromAddress, publicMailHostname, settingsForMx } from "./providers";
 import type { DiscoveredAccountSettings, DiscoveredMailSettings, DiscoveryFetcher } from "./types";
 
 export class AccountDiscoveryError extends Error {
@@ -11,6 +12,32 @@ export class AccountDiscoveryError extends Error {
     super(message);
     this.name = "AccountDiscoveryError";
   }
+}
+
+/** The provider is known, but Mailboxer can't sign in to it with a password. */
+export class UnsupportedProviderError extends AccountDiscoveryError {
+  readonly helpUrl: string;
+
+  constructor(message: string, helpUrl: string) {
+    super(message);
+    this.name = "UnsupportedProviderError";
+    this.helpUrl = helpUrl;
+  }
+}
+
+function knownProviderMail(provider: KnownProvider, address: string): DiscoveredMailSettings | undefined {
+  if (!provider.imap || !provider.smtp) return undefined;
+  const user = provider.username === "local-part" ? localPartFromAddress(address) || address : address;
+  return {
+    imapHost: provider.imap.host,
+    imapPort: provider.imap.port,
+    imapTlsMode: provider.imap.tlsMode,
+    imapUser: user,
+    smtpHost: provider.smtp.host,
+    smtpPort: provider.smtp.port,
+    smtpTlsMode: provider.smtp.tlsMode,
+    smtpUser: user,
+  };
 }
 
 export interface AccountDiscoveryDependencies {
@@ -193,30 +220,36 @@ export async function discoverAccountSettings(
       }
       const domain = domainFromAddress(address);
       if (!domain || !domain.includes(".")) throw new AccountDiscoveryError("Enter a valid email address");
+      const known = knownProviderForAddress(address);
+      if (known?.guide.kind === "unsupported") throw new UnsupportedProviderError(known.guide.text, known.guide.helpUrl);
+      const knownMail = known ? knownProviderMail(known, address) : undefined;
       const fetcher = dependencies.fetcher ?? globalThis.fetch;
-      const hosted = await discoverHostedMail(address, domain, fetcher);
+      const hosted = knownMail ? undefined : await discoverHostedMail(address, domain, fetcher);
       const dns = await discoverDnsRecords(domain, fetcher);
       const random = dependencies.random ?? Math.random;
       const mx = settingsForMx(address, dns.mx.mx.map((record) => record.exchange));
-      const dnsMail = dnsMailSettings(dns, address, random);
-      const ispdb = hosted?.mail || dnsMail || mx?.mail ? undefined : await discoverIspdbMail(address, domain, fetcher);
-      const mail = hosted?.mail ?? dnsMail ?? mx?.mail ?? ispdb?.mail;
-      const dnsCalendar = dnsDavUrl(dns.caldavs, dns.caldavTxt, random);
-      const dnsContacts = dnsDavUrl(dns.carddavs, dns.carddavTxt, random);
+      const dnsMail = knownMail ? undefined : dnsMailSettings(dns, address, random);
+      const ispdb = knownMail || hosted?.mail || dnsMail || mx?.mail ? undefined : await discoverIspdbMail(address, domain, fetcher);
+      const mail = knownMail ?? hosted?.mail ?? dnsMail ?? mx?.mail ?? ispdb?.mail;
+      const knownCalendar = known?.caldavUrl;
+      const knownContacts = known?.carddavUrl;
+      const dnsCalendar = knownCalendar ? undefined : dnsDavUrl(dns.caldavs, dns.caldavTxt, random);
+      const dnsContacts = knownContacts ? undefined : dnsDavUrl(dns.carddavs, dns.carddavTxt, random);
       const [wellKnownCalendar, wellKnownContacts] = await Promise.all([
-        dnsCalendar || mx?.caldavUrl ? Promise.resolve(undefined) : wellKnownDavUrl(domain, "caldav", fetcher),
-        dnsContacts || mx?.carddavUrl ? Promise.resolve(undefined) : wellKnownDavUrl(domain, "carddav", fetcher),
+        knownCalendar || dnsCalendar || mx?.caldavUrl ? Promise.resolve(undefined) : wellKnownDavUrl(domain, "caldav", fetcher),
+        knownContacts || dnsContacts || mx?.carddavUrl ? Promise.resolve(undefined) : wellKnownDavUrl(domain, "carddav", fetcher),
       ]);
-      const caldavUrl = dnsCalendar ?? mx?.caldavUrl ?? wellKnownCalendar;
-      const carddavUrl = dnsContacts ?? mx?.carddavUrl ?? wellKnownContacts;
+      const caldavUrl = knownCalendar ?? dnsCalendar ?? mx?.caldavUrl ?? wellKnownCalendar;
+      const carddavUrl = knownContacts ?? dnsContacts ?? mx?.carddavUrl ?? wellKnownContacts;
       if (!mail && !caldavUrl && !carddavUrl) throw new AccountDiscoveryError();
       const sources = [
+        ...(knownMail || knownCalendar || knownContacts ? ["preset"] : []),
         ...mergedSources(hosted, mx, ispdb),
         ...(dnsMail || dnsCalendar || dnsContacts ? ["dns_srv"] : []),
         ...(wellKnownCalendar || wellKnownContacts ? ["dav_well_known"] : []),
       ];
       const result: DiscoveredAccountSettings = {
-        providerName: mx?.providerName ?? hosted?.providerName ?? ispdb?.providerName ?? domain,
+        providerName: known?.name ?? mx?.providerName ?? hosted?.providerName ?? ispdb?.providerName ?? domain,
         ...(mail ? { mail } : {}),
         ...(caldavUrl ? { caldavUrl } : {}),
         ...(carddavUrl ? { carddavUrl } : {}),

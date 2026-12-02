@@ -197,6 +197,16 @@ export class ImapClient {
       const response = await this.command("CAPABILITY");
       this.capabilities = capabilityTokens(response.lines);
     }
+
+    // NetEase (163.com, 126.com) refuses SELECT with "Unsafe Login" until the
+    // client identifies itself with RFC 2971 ID. Other servers just log it.
+    if (this.supports("ID")) {
+      try {
+        await this.command('ID ("name" "Mailboxer" "vendor" "Mailboxer")');
+      } catch (error) {
+        if (!(error instanceof ImapProtocolError)) throw error;
+      }
+    }
   }
 
   private async readResponse(

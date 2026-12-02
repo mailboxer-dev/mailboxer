@@ -42,6 +42,12 @@ export type AppEnv = Omit<Env, "METRICS" | "CF_VERSION_METADATA" | "AUTH_RATE_LI
   MAIL_CREDENTIALS_ENCRYPTION_KEY: string;
   /** Optional Workers Rate Limiting binding for sign-in attempts. */
   AUTH_RATE_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> };
+  /** Optional name of the person or company running this instance, shown on the legal pages. */
+  OPERATOR_NAME?: string;
+  /** Optional contact address for support, privacy and deletion requests. */
+  CONTACT_EMAIL?: string;
+  /** Optional `v=MCPv1; k=…; p=…` record proving domain ownership to the official MCP Registry. */
+  MCP_REGISTRY_AUTH?: string;
 };
 
 export type OAuthEnv = AppEnv & { OAUTH_PROVIDER: OAuthHelpers };

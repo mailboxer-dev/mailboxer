@@ -1,5 +1,5 @@
 import { StrictMode, useEffect, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, hydrateRoot } from "react-dom/client";
 import type {
   AuthPageModel,
   NoticePageModel,
@@ -8,6 +8,7 @@ import type {
 } from "../src/auth-ui";
 import { decodeUiPageModel } from "../src/auth-ui";
 import { NumberBox, currentHost } from "@/components/postal";
+import { DocumentPage } from "@/documents";
 import { LandingPage } from "@/landing";
 import { cn } from "@/lib/utils";
 import "./styles.css";
@@ -42,6 +43,19 @@ function ApplePasswordHelp({ includeWarning = false }: { includeWarning?: boolea
   return (
     <>
       Use an <a href="https://support.apple.com/102654" target="_blank" rel="noreferrer" className="font-semibold text-ink underline">app-specific password</a> from your Apple Account{includeWarning ? ", not your usual Apple password" : ""}.
+    </>
+  );
+}
+
+type PasswordGuide = NonNullable<FormPage["account"]["passwordGuide"]>;
+
+function PasswordHelp({ guide }: { guide: PasswordGuide }) {
+  return (
+    <>
+      {guide.text}{" "}
+      <a href={guide.helpUrl} target="_blank" rel="noreferrer" className="font-semibold text-ink underline">
+        {guide.kind === "unsupported" ? "Why" : guide.kind === "app-password" ? "How to create it" : "Provider help"}
+      </a>.
     </>
   );
 }
@@ -446,6 +460,74 @@ function ServiceChecks({ mail, calendar, contacts, setMail, setCalendar, setCont
   );
 }
 
+const TLS_LABEL: Record<TlsMode, string> = { implicit: "SSL/TLS", starttls: "STARTTLS" };
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+/** What autodetection found, in one glance, so most people never open the fields. */
+function DetectedSettings({ page, services, imapTls, smtpTls }: {
+  page: FormPage;
+  services: { mail: boolean; calendar: boolean; contacts: boolean };
+  imapTls: TlsMode;
+  smtpTls: TlsMode;
+}) {
+  const { imap, smtp, dav } = page.account;
+  const rows = [
+    services.mail && imap.host ? { label: "Incoming mail", value: `${imap.host}, port ${imap.port}, ${TLS_LABEL[imapTls]}` } : null,
+    services.mail && smtp.host ? { label: "Outgoing mail", value: `${smtp.host}, port ${smtp.port}, ${TLS_LABEL[smtpTls]}` } : null,
+    services.calendar && dav.calendarUrl ? { label: "Calendar", value: hostOf(dav.calendarUrl) } : null,
+    services.contacts && dav.contactsUrl ? { label: "Contacts", value: hostOf(dav.contactsUrl) } : null,
+  ].filter((row): row is { label: string; value: string } => row !== null);
+  if (rows.length === 0) return null;
+  return (
+    <section aria-labelledby="detected-title" className="border-t border-ink/40 pt-6">
+      <h2 id="detected-title" className="text-[17px] font-semibold">Server settings</h2>
+      <p className="mt-1 text-[15px] leading-6 text-ink-soft">Found automatically for {page.account.address.split("@").at(-1)}.</p>
+      <dl className="mt-4 divide-y divide-dashed divide-ink/40 border-y border-dashed border-ink/40">
+        {rows.map((row) => (
+          <div key={row.label} className="grid gap-x-4 gap-y-0.5 py-2.5 sm:grid-cols-[8.5rem_1fr]">
+            <dt className="text-[15px] font-semibold">{row.label}</dt>
+            <dd className="min-w-0 font-mono text-[15px] [overflow-wrap:anywhere]">{row.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
+/**
+ * Server fields. When they were detected they sit folded under "Advanced
+ * settings"; a required field left empty unfolds them so the browser can
+ * point at it.
+ */
+function Advanced({ folded, initiallyOpen, children }: { folded: boolean; initiallyOpen: boolean; children: React.ReactNode }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const details = ref.current;
+    if (!details) return;
+    const open = () => { details.open = true; };
+    details.addEventListener("invalid", open, true);
+    return () => details.removeEventListener("invalid", open, true);
+  }, [folded]);
+  if (!folded) return <>{children}</>;
+  return (
+    <details ref={ref} open={initiallyOpen || undefined} className="group -mt-3">
+      <summary className="flex cursor-pointer list-none items-center gap-2 py-2 text-[15px] font-semibold underline decoration-ink/40 underline-offset-4 hover:decoration-ink [&::-webkit-details-marker]:hidden">
+        <svg aria-hidden="true" viewBox="0 0 8 12" className="h-3 w-2 transition-transform group-open:rotate-90"><path d="M1 1l5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.75" /></svg>
+        Advanced settings
+      </summary>
+      <p className="mt-1 text-[14px] leading-[1.45] text-ink-soft">Change these only if your provider gives you different ones.</p>
+      <div className="mt-6 space-y-9">{children}</div>
+    </details>
+  );
+}
+
 function AccountForm({ page }: { page: FormPage }) {
   const [mail, setMail] = useState(page.account.services.mail);
   const [calendar, setCalendar] = useState(page.account.services.calendar);
@@ -455,11 +537,14 @@ function AccountForm({ page }: { page: FormPage }) {
   const [smtpTls, setSmtpTls] = useState<TlsMode>(page.account.smtp.tlsMode);
   const { pending, onSubmit } = useSubmitOnce();
   const isCustom = page.account.preset === "custom";
+  const guide = page.account.passwordGuide;
   const hasError = page.message?.kind === "error";
   const nothingSelected = !mail && !calendar && !contacts;
   const storedOn = <>Encrypted and stored by the mailboxer at <span className="font-mono">{currentHost()}</span>.</>;
   const services = { mail, calendar, contacts, setMail, setCalendar, setContacts };
   const failed = failedParts(page.message);
+  const folded = isCustom && page.account.detected === true;
+  const imapUserField = <TextField id="imap_user" label="Sign-in name" name="imap_user" autoComplete="username" maxLength={320} defaultValue={page.account.imap.user || page.account.address} required />;
   const invalid = (part: FailedPart) => failed.has(part) || undefined;
 
   useEffect(() => {
@@ -497,11 +582,11 @@ function AccountForm({ page }: { page: FormPage }) {
             <PasswordField
               id="new_account_password"
               name="new_account_password"
-              label={isCustom ? "Password" : "Apple app-specific password"}
+              label={isCustom ? guide?.label ?? "Password" : "Apple app-specific password"}
               placeholder={isCustom ? undefined : "xxxx-xxxx-xxxx-xxxx"}
               autoFocus
               invalid={hasError}
-              hint={<>{isCustom ? "The password you use to sign in to this email account." : <ApplePasswordHelp includeWarning />} {storedOn}</>}
+              hint={<>{isCustom ? guide ? <PasswordHelp guide={guide} /> : "The password you use to sign in to this email account." : <ApplePasswordHelp includeWarning />} {storedOn}</>}
             />
             <div className="mt-8">
               <p className="text-[15px] font-semibold">What to connect</p>
@@ -522,6 +607,7 @@ function AccountForm({ page }: { page: FormPage }) {
             <Hidden name="onboarding_step" value="config" />
             <Hidden name="preset" value={page.account.preset} />
             <Hidden name="address" value={page.account.address} />
+            {page.account.detected ? <Hidden name="settings_detected" value="1" /> : null}
             <div className="space-y-9">
               <Section title="What to connect">
                 <ServiceChecks {...services} />
@@ -532,8 +618,8 @@ function AccountForm({ page }: { page: FormPage }) {
                 {isCustom ? (
                   <>
                     <Hidden name="custom_fields_present" value="1" />
-                    <TextField id="imap_user" label="Sign-in name" name="imap_user" autoComplete="username" maxLength={320} defaultValue={page.account.imap.user || page.account.address} required />
-                    <PasswordField id="imap_password" name="imap_password" label="Password" invalid={hasError} hint={storedOn} />
+                    {folded ? null : imapUserField}
+                    <PasswordField id="imap_password" name="imap_password" label={guide?.label ?? "Password"} invalid={hasError} hint={guide ? <><PasswordHelp guide={guide} /> {storedOn}</> : storedOn} />
                   </>
                 ) : (
                   <PasswordField
@@ -547,60 +633,67 @@ function AccountForm({ page }: { page: FormPage }) {
                 )}
               </Section>
 
-              {isCustom ? (
-                <Section title="Incoming mail">
-                  <div className="grid gap-6 sm:grid-cols-[1fr_6.5rem]">
-                    <TextField id="imap_host" label="Server" name="imap_host" maxLength={253} defaultValue={page.account.imap.host} placeholder="imap.example.com" aria-invalid={invalid("imap")} required autoCapitalize="none" spellCheck={false} />
-                    <TextField id="imap_port" label="Port" name="imap_port" type="text" inputMode="numeric" pattern="[0-9]*" maxLength={5} defaultValue={page.account.imap.port} aria-invalid={invalid("imap")} required />
-                  </div>
-                  <SelectField id="imap_tls_mode" name="imap_tls_mode" label="Security" value={imapTls} onChange={(value) => setImapTls(value as TlsMode)} options={SECURITY_OPTIONS} hint={SECURITY_HINT} />
-                </Section>
+              {folded ? (
+                <DetectedSettings page={page} services={{ mail, calendar, contacts }} imapTls={imapTls} smtpTls={smtpTls} />
               ) : null}
 
-              {isCustom ? (
-                <Section title="Outgoing mail">
-                  <div className="grid gap-6 sm:grid-cols-[1fr_6.5rem]">
-                    <TextField id="smtp_host" label="Server" name="smtp_host" maxLength={253} defaultValue={page.account.smtp.host} placeholder="smtp.example.com" aria-invalid={invalid("smtp")} required autoCapitalize="none" spellCheck={false} />
-                    <TextField id="smtp_port" label="Port" name="smtp_port" type="text" inputMode="numeric" pattern="[0-9]*" maxLength={5} defaultValue={page.account.smtp.port} aria-invalid={invalid("smtp")} required />
-                  </div>
-                  <SelectField id="smtp_tls_mode" name="smtp_tls_mode" label="Security" value={smtpTls} onChange={(value) => setSmtpTls(value as TlsMode)} options={SECURITY_OPTIONS} hint={SECURITY_HINT} />
-                  <CheckRow
-                    id="same-smtp"
-                    name="same_smtp_credentials"
-                    label="Use the same sign-in name and password"
-                    description="Most providers use the same details for incoming and outgoing mail."
-                    checked={sameSmtp}
-                    onChange={setSameSmtp}
-                  />
-                  {!sameSmtp ? (
-                    <>
-                      <TextField id="smtp_user" label="Outgoing sign-in name" name="smtp_user" autoComplete="username" maxLength={320} defaultValue={page.account.smtp.user || page.account.address} required />
-                      <PasswordField id="smtp_password" name="smtp_password" label="Outgoing password" />
-                    </>
-                  ) : null}
-                </Section>
-              ) : null}
+              <Advanced folded={folded} initiallyOpen={failed.size > 0}>
+                {isCustom ? (
+                  <Section title="Incoming mail">
+                    {folded ? imapUserField : null}
+                    <div className="grid gap-6 sm:grid-cols-[1fr_6.5rem]">
+                      <TextField id="imap_host" label="Server" name="imap_host" maxLength={253} defaultValue={page.account.imap.host} placeholder="imap.example.com" aria-invalid={invalid("imap")} required autoCapitalize="none" spellCheck={false} />
+                      <TextField id="imap_port" label="Port" name="imap_port" type="text" inputMode="numeric" pattern="[0-9]*" maxLength={5} defaultValue={page.account.imap.port} aria-invalid={invalid("imap")} required />
+                    </div>
+                    <SelectField id="imap_tls_mode" name="imap_tls_mode" label="Security" value={imapTls} onChange={(value) => setImapTls(value as TlsMode)} options={SECURITY_OPTIONS} hint={SECURITY_HINT} />
+                  </Section>
+                ) : null}
 
-              {isCustom && (calendar || contacts) ? (
-                <Section title="Calendar and contacts">
-                  <TextField
-                    id="dav_user"
-                    label="Sign-in name"
-                    name="dav_user"
-                    autoComplete="username"
-                    maxLength={320}
-                    defaultValue={page.account.dav.user || page.account.imap.user || page.account.address}
-                    required
-                  />
-                  {calendar ? (
-                    <TextField id="caldav_url" label="Calendar server address" name="caldav_url" type="url" inputMode="url" maxLength={2_048} defaultValue={page.account.dav.calendarUrl} placeholder="https://calendar.example.com/" aria-invalid={invalid("calendar")} required />
-                  ) : null}
-                  {contacts ? (
-                    <TextField id="carddav_url" label="Contacts server address" name="carddav_url" type="url" inputMode="url" maxLength={2_048} defaultValue={page.account.dav.contactsUrl} placeholder="https://contacts.example.com/" aria-invalid={invalid("contacts")} required />
-                  ) : null}
-                  <Hint>Your provider's help pages list these as CalDAV and CardDAV addresses.</Hint>
-                </Section>
-              ) : null}
+                {isCustom ? (
+                  <Section title="Outgoing mail">
+                    <div className="grid gap-6 sm:grid-cols-[1fr_6.5rem]">
+                      <TextField id="smtp_host" label="Server" name="smtp_host" maxLength={253} defaultValue={page.account.smtp.host} placeholder="smtp.example.com" aria-invalid={invalid("smtp")} required autoCapitalize="none" spellCheck={false} />
+                      <TextField id="smtp_port" label="Port" name="smtp_port" type="text" inputMode="numeric" pattern="[0-9]*" maxLength={5} defaultValue={page.account.smtp.port} aria-invalid={invalid("smtp")} required />
+                    </div>
+                    <SelectField id="smtp_tls_mode" name="smtp_tls_mode" label="Security" value={smtpTls} onChange={(value) => setSmtpTls(value as TlsMode)} options={SECURITY_OPTIONS} hint={SECURITY_HINT} />
+                    <CheckRow
+                      id="same-smtp"
+                      name="same_smtp_credentials"
+                      label="Use the same sign-in name and password"
+                      description="Most providers use the same details for incoming and outgoing mail."
+                      checked={sameSmtp}
+                      onChange={setSameSmtp}
+                    />
+                    {!sameSmtp ? (
+                      <>
+                        <TextField id="smtp_user" label="Outgoing sign-in name" name="smtp_user" autoComplete="username" maxLength={320} defaultValue={page.account.smtp.user || page.account.address} required />
+                        <PasswordField id="smtp_password" name="smtp_password" label="Outgoing password" />
+                      </>
+                    ) : null}
+                  </Section>
+                ) : null}
+
+                {isCustom && (calendar || contacts) ? (
+                  <Section title="Calendar and contacts">
+                    <TextField
+                      id="dav_user"
+                      label="Sign-in name"
+                      name="dav_user"
+                      autoComplete="username"
+                      maxLength={320}
+                      defaultValue={page.account.dav.user || page.account.imap.user || page.account.address}
+                      required
+                    />
+                    {calendar ? (
+                      <TextField id="caldav_url" label="Calendar server address" name="caldav_url" type="url" inputMode="url" maxLength={2_048} defaultValue={page.account.dav.calendarUrl} placeholder="https://calendar.example.com/" aria-invalid={invalid("calendar")} required />
+                    ) : null}
+                    {contacts ? (
+                      <TextField id="carddav_url" label="Contacts server address" name="carddav_url" type="url" inputMode="url" maxLength={2_048} defaultValue={page.account.dav.contactsUrl} placeholder="https://contacts.example.com/" aria-invalid={invalid("contacts")} required />
+                    ) : null}
+                    <Hint>Your provider's help pages list these as CalDAV and CardDAV addresses.</Hint>
+                  </Section>
+                ) : null}
+              </Advanced>
             </div>
 
             <Actions
@@ -629,6 +722,7 @@ function NoticePage({ page }: { page: NoticePageModel }) {
 function App({ page }: { page: UiPageModel }) {
   if (page.kind === "landing") return <LandingPage page={page} />;
   if (page.kind === "notice") return <NoticePage page={page} />;
+  if (page.kind === "document") return <DocumentPage page={page} />;
   return <AccountForm page={page} />;
 }
 
@@ -636,4 +730,7 @@ const rootElement = document.getElementById("root");
 if (!rootElement) throw new Error("Missing authorization UI root");
 const encodedModel = rootElement.dataset.page;
 const page = encodedModel ? decodeUiPageModel(encodedModel) : previewModel;
-createRoot(rootElement).render(<StrictMode><App page={page} /></StrictMode>);
+const app = <StrictMode><App page={page} /></StrictMode>;
+// The landing page arrives server-rendered; attach to that markup instead of replacing it.
+if (page.kind === "landing" && rootElement.firstElementChild) hydrateRoot(rootElement, app);
+else createRoot(rootElement).render(app);

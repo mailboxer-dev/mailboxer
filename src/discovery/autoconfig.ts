@@ -225,12 +225,13 @@ function compareCandidates(left: Candidate, right: Candidate): number {
   const leftPortRank = standardPortRank(left.service, left.settings.port);
   const rightPortRank = standardPortRank(right.service, right.settings.port);
   if (leftPortRank !== rightPortRank) return rightPortRank - leftPortRank;
+  // The provider lists its preferred server first (Yahoo lists imap.mail.yahoo.com
+  // before its export-only host), so document order beats alphabetical order.
+  if (left.sourceIndex !== right.sourceIndex) return left.sourceIndex - right.sourceIndex;
   const hostOrder = compareText(left.settings.host, right.settings.host);
   if (hostOrder !== 0) return hostOrder;
   if (left.settings.port !== right.settings.port) return left.settings.port - right.settings.port;
-  const usernameOrder = compareText(left.settings.username, right.settings.username);
-  if (usernameOrder !== 0) return usernameOrder;
-  return left.sourceIndex - right.sourceIndex;
+  return compareText(left.settings.username, right.settings.username);
 }
 
 function providerMatchesDomain(provider: XmlNode, domain: string): boolean {

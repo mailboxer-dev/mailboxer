@@ -18,13 +18,18 @@ import {
   renderAuthPage,
   type AccountFormModel,
   type AccountFormStep,
+  type InstanceOperator,
   type LandingPageModel,
 } from "./auth-ui";
 import { getCredentialsEncryptionSecret } from "./config";
 import { connectionNameFromResource } from "./connections";
+import { documentPageModel, isDocumentSlug, renderDocumentHtml, renderLandingHtml } from "../ui/server";
+import { DOCUMENT_SLUGS, robotsText, sitemapXml } from "./site";
 import { MailCredentialError } from "./credentials";
 import { logFailure } from "./diagnostics";
-import { AccountDiscoveryError, discoverAccountSettings } from "./discovery";
+import { AccountDiscoveryError, discoverAccountSettings, UnsupportedProviderError } from "./discovery";
+import { passwordGuideForAddress } from "./discovery/known-providers";
+import { LEGACY_AGENT_SETUP_PATH, LLMS_TXT_PATH, llmsTxt } from "./llms";
 import {
   allowSignInAttempt,
   clearAccountFailures,
@@ -269,7 +274,7 @@ function landingPageModel(request: Request): LandingPageModel {
     kind: "landing",
     origin,
     mcpUrl: new URL("/mcp", origin).toString(),
-    agentSetupUrl: new URL("/agent-setup/prompt.md", origin).toString(),
+    agentSetupUrl: new URL(LLMS_TXT_PATH, origin).toString(),
   };
 }
 
@@ -318,75 +323,6 @@ function methodNotAllowed(allow: string): Response {
       "X-Content-Type-Options": "nosniff",
     },
   });
-}
-
-function agentSetupPrompt(page: LandingPageModel): string {
-  return `# Connect this agent to Mailboxer
-
-You are helping the user connect their current AI agent to Mailboxer, which gives the agent access to the user's email, calendars, and contacts after the user signs in. Identify the agent you are running in and follow only the matching section below.
-
-Mailboxer MCP address: \`${page.mcpUrl}\`
-
-Each connection serves one email account. To connect another account, add another connection at a named address such as \`${page.mcpUrl}/work\` (lowercase letters, digits and dashes), give it a matching name such as \`mailboxer-work\`, and sign in to that account. Do not reuse the exact same address for a second account: some clients, including Claude, refuse or silently drop the duplicate.
-
-Do not ask the user for a mailbox password, request that they paste one into this chat, or handle one yourself. Mailboxer collects and protects sign-in details in its existing browser authorization flow.
-
-## Codex CLI
-
-Run these commands in the user's terminal:
-
-\`\`\`sh
-codex mcp add mailboxer --url ${page.mcpUrl}
-codex mcp login mailboxer
-\`\`\`
-
-If the login command opens a browser, have the user finish signing in there. Keep the mailbox password in that browser flow.
-
-## Pi
-
-Run these commands in the user's terminal:
-
-\`\`\`sh
-pi mcp add mailboxer --url ${page.mcpUrl}
-pi mcp login mailboxer
-\`\`\`
-
-Complete browser sign-in. For another account, repeat with a different connection name and a named address, such as \`pi mcp add mailboxer-work --url ${page.mcpUrl}/work\`.
-
-## Claude Code
-
-Run this command in the user's terminal:
-
-\`\`\`sh
-claude mcp add --transport http --scope user mailboxer ${page.mcpUrl}
-\`\`\`
-
-Then have the user complete the browser sign-in when Claude Code requests authentication. The \`--scope user\` option keeps the connection available to the user's Claude Code sessions instead of writing a repository-local configuration.
-
-## ChatGPT or Claude on the web
-
-You cannot change the host app's connector settings from inside the conversation. Give the user these short manual steps instead:
-
-1. In ChatGPT, open Settings → Apps, create a custom app, paste \`${page.mcpUrl}\`, and follow the sign-in prompt.
-2. In Claude, open Settings → Connectors, add a custom connector, paste \`${page.mcpUrl}\`, and choose Connect.
-3. Name the connection \`mailboxer\` and complete Mailboxer's browser sign-in when prompted.
-
-For ChatGPT, use the [custom app and full MCP connector guide](https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta). For Claude, use [Anthropic's custom connector guide](https://support.anthropic.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp).
-
-## Other compatible agents
-
-Add a user-level remote MCP server named \`mailboxer\` with this address:
-
-\`\`\`text
-${page.mcpUrl}
-\`\`\`
-
-Prefer a user-level connection so the agent can use Mailboxer across projects. Do not create a repository-local configuration unless the user specifically asks for one.
-
-## Verify the connection
-
-After registration, confirm that a server named \`mailboxer\` is present and initialize it or list its available tools. If the agent reports that authorization is required, follow the browser sign-in page and then retry the connection. Tell the user whether registration succeeded and whether browser sign-in is still required.
-`;
 }
 
 function asStoredState(value: unknown): StoredAuthState | null {
@@ -475,8 +411,11 @@ function accountFormModel(
   defaults?: { mail: boolean; calendar: boolean; contacts: boolean },
 ): AccountFormModel {
   const values = accountFormValues(form, existing, defaults);
+  const passwordGuide = values.preset === "custom" ? passwordGuideForAddress(values.address) : undefined;
   return {
     preset: values.preset,
+    ...(passwordGuide ? { passwordGuide } : {}),
+    ...(form?.get("settings_detected") === "1" ? { detected: true } : {}),
     address: values.address,
     services: {
       mail: values.enableMail,
@@ -601,6 +540,7 @@ function applyDiscoveredSettings(form: URLSearchParams, settings: DiscoveredAcco
   }
   form.set("custom_fields_present", "1");
   form.set("same_smtp_credentials", "1");
+  if (settings.mail || settings.caldavUrl || settings.carddavUrl) form.set("settings_detected", "1");
   form.set("imap_password", password);
   if (settings.mail) {
     form.set("imap_host", settings.mail.imapHost);
@@ -899,6 +839,14 @@ async function completeAuthorization(
       const settings = await dependencies.discoverAccountSettings(address);
       applyDiscoveredSettings(form, settings, passwordResult.data);
     } catch (error) {
+      if (error instanceof UnsupportedProviderError) {
+        return htmlResponse(
+          renderPasswordPage(stateToken, stateWithSelection, address, error.message),
+          callbackFormAction,
+          400,
+          await stateCookieFor(request, stateToken, secret),
+        );
+      }
       if (!(error instanceof AccountDiscoveryError)) {
         logFailure("account_discovery_failed", { operation: "autoconfigure" }, error);
       }
@@ -958,6 +906,16 @@ async function completeAuthorization(
   return finishAuthorization(draft, { claimAddress: true });
 }
 
+/** Optional operator details shown on the legal and support pages. */
+function instanceOperator(env: OAuthEnv): InstanceOperator {
+  const name = env.OPERATOR_NAME?.trim();
+  const email = env.CONTACT_EMAIL?.trim();
+  return {
+    ...(name ? { name } : {}),
+    ...(email && /^[^\s@<>"]+@[^\s@<>"]+$/u.test(email) ? { email } : {}),
+  };
+}
+
 function isCredentialConfigurationError(error: unknown): boolean {
   return error instanceof Error && (
     error.message.startsWith("Missing Worker secret or variable: MAIL_CREDENTIALS_ENCRYPTION_KEY") ||
@@ -982,17 +940,36 @@ export function createCredentialAuthHandler(dependencies: CredentialAuthDependen
         }
         if (url.pathname === "/") {
           if (request.method === "GET" || request.method === "HEAD") {
-            return landingHtmlResponse(request, renderUiPage(landingPageModel(request)));
+            return landingHtmlResponse(request, renderLandingHtml(landingPageModel(request)));
           }
           return methodNotAllowed("GET, HEAD");
         }
-        if (url.pathname === "/agent-setup/prompt.md") {
+        const documentSlug = url.pathname.replace(/\/$/u, "").slice(1);
+        if (isDocumentSlug(documentSlug)) {
           if (request.method === "GET" || request.method === "HEAD") {
-            return publicTextResponse(
-              request,
-              agentSetupPrompt(landingPageModel(request)),
-              "text/markdown; charset=utf-8",
-            );
+            const page = documentPageModel(documentSlug, url.origin, instanceOperator(env));
+            return landingHtmlResponse(request, renderDocumentHtml(page));
+          }
+          return methodNotAllowed("GET, HEAD");
+        }
+        if (url.pathname === "/robots.txt" || url.pathname === "/sitemap.xml") {
+          if (request.method === "GET" || request.method === "HEAD") {
+            if (url.pathname === "/robots.txt") return publicTextResponse(request, robotsText(url.origin), "text/plain; charset=utf-8");
+            return publicTextResponse(request, sitemapXml(url.origin, DOCUMENT_SLUGS), "application/xml; charset=utf-8");
+          }
+          return methodNotAllowed("GET, HEAD");
+        }
+        if (url.pathname === "/.well-known/mcp-registry-auth" && env.MCP_REGISTRY_AUTH?.trim()) {
+          if (request.method === "GET" || request.method === "HEAD") {
+            return publicTextResponse(request, env.MCP_REGISTRY_AUTH.trim(), "text/plain; charset=utf-8");
+          }
+          return methodNotAllowed("GET, HEAD");
+        }
+        // /agent-setup/prompt.md is the previous address of the same document;
+        // setup prompts copied before the move still point at it.
+        if (url.pathname === LLMS_TXT_PATH || url.pathname === LEGACY_AGENT_SETUP_PATH) {
+          if (request.method === "GET" || request.method === "HEAD") {
+            return publicTextResponse(request, llmsTxt(landingPageModel(request)), "text/markdown; charset=utf-8");
           }
           return methodNotAllowed("GET, HEAD");
         }

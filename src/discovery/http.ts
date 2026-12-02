@@ -186,10 +186,17 @@ export async function resolveDavWellKnown(
           continue;
         }
         const advertised = response.headers.has("DAV");
+        const html = /^\s*(?:text\/html|application\/xhtml\+xml)\b/iu.test(response.headers.get("Content-Type") ?? "");
         await discard(response);
         span.setAttribute("discovery.redirect_count", redirects);
         if (response.status === 404 || response.status === 410) return undefined;
-        if ([401, 403, 405, 207].includes(response.status) || (response.status >= 200 && response.status < 300 && (advertised || redirects > 0))) {
+        // An HTML answer is a web portal, login or error page, not a DAV root
+        // (mail.ru, orange.fr and outlook.com all redirect there).
+        if (
+          [401, 207].includes(response.status)
+          || ([403, 405].includes(response.status) && (advertised || !html))
+          || (response.status >= 200 && response.status < 300 && (advertised || (redirects > 0 && !html)))
+        ) {
           return url;
         }
         return undefined;

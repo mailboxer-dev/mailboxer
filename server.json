@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "dev.mailboxer/mailboxer",
+  "title": "mailboxer",
+  "description": "Your own email, calendars and contacts (IMAP, SMTP, CalDAV, CardDAV) for any agent.",
+  "version": "0.1.0",
+  "websiteUrl": "https://mailboxer.dev/docs",
+  "repository": {
+    "url": "https://github.com/mailboxer-dev/mailboxer",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mailboxer.dev/mcp"
+    }
+  ]
+}

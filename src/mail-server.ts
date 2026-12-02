@@ -182,6 +182,7 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
   server.registerTool(
     "get_account",
     {
+      title: "Get connected account",
       description: "Get the email account this connection is signed in to, the connection's name, and the available services. Each connection serves exactly one account. Credentials and server details are never returned.",
       inputSchema: {},
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -200,6 +201,7 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
   server.registerTool(
     "list_mailboxes",
     {
+      title: "List mailboxes",
       description: "List live IMAP mailboxes and their special-use roles for one configured account.",
       inputSchema: { subscribedOnly: z.boolean().optional().default(false) },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -218,6 +220,7 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
   server.registerTool(
     "list_messages",
     {
+      title: "List messages",
       description: "List a bounded page of live messages from one account's IMAP mailbox using UID cursors.",
       inputSchema: {
         mailbox: mailboxSchema.optional().default("INBOX"),
@@ -250,6 +253,7 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
   server.registerTool(
     "search_messages",
     {
+      title: "Search messages",
       description: "Search one account's live IMAP messages with structured sender, recipient, subject, text, date, and flag filters.",
       inputSchema: {
         mailbox: mailboxSchema.optional().default("INBOX"),
@@ -284,6 +288,7 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
   server.registerTool(
     "get_message",
     {
+      title: "Read message",
       description: `Fetch one live IMAP message by UID and return its headers, text and HTML bodies, and attachment list. Every attachment has a part identifier, filename, MIME type, and size; pass attachments[].part unchanged to get_attachment to read its content, or to send_email forwardAttachments to forward it without downloading it. Attachment bodies are omitted unless includeAttachmentContent is true (then attachments up to 1 MB are inlined as base64). Messages larger than ${MAX_MESSAGE_BYTES} bytes are still readable: their text parts are fetched separately and bodySource is "text_parts".`,
       inputSchema: {
         mailbox: mailboxSchema.optional().default("INBOX"),
@@ -323,6 +328,7 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
   server.registerTool(
     "get_attachment",
     {
+      title: "Get attachment",
       description: `Fetch one attachment (up to ${MAX_ATTACHMENT_BYTES} bytes) from a live IMAP message by UID and part. Use the exact attachments[].part value returned by get_message with the same mailbox and uid; do not guess or renumber the IMAP part. The JSON result always carries contentBase64. Text-like files (text/*, JSON, XML, calendar) also carry the decoded text, and PNG, JPEG, GIF, and WebP images are additionally returned as image content you can look at directly.`,
       inputSchema: {
         mailbox: mailboxSchema.optional().default("INBOX"),
@@ -374,6 +380,7 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
   server.registerTool(
     "set_message_flags",
     {
+      title: "Set message flags",
       description: "Add or remove bounded IMAP flags on live messages by UID.",
       inputSchema: {
         mailbox: mailboxSchema.optional().default("INBOX"),
@@ -401,6 +408,7 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
   server.registerTool(
     "move_messages",
     {
+      title: "Move messages",
       description: "Move live messages within one account by UID using MOVE or a UIDPLUS-safe fallback.",
       inputSchema: {
         sourceMailbox: mailboxSchema.optional().default("INBOX"),
@@ -424,6 +432,7 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
   server.registerTool(
     "delete_messages",
     {
+      title: "Delete messages",
       description: "Move live messages to the IMAP \\Trash mailbox by default; permanent deletion requires explicit confirmation and UIDPLUS.",
       inputSchema: {
         mailbox: mailboxSchema.optional().default("INBOX"),
@@ -447,6 +456,7 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
   server.registerTool(
     "send_email",
     {
+      title: "Send email",
       description: `Compose and deliver an email through the account's SMTP server, then append the exact RFC822 bytes to its Sent mailbox. Attach new files with attachments[] (base64, up to ${MAX_ATTACHMENT_BYTES} bytes each), have the server download them from public https:// links with urlAttachments[] (best for large files), or forward attachments already in the mailbox with forwardAttachments[] using the mailbox, uid, and part from get_message: the server copies them without the content passing through the conversation. An attachment with a contentId is sent inline next to the HTML body, so <img src="cid:CONTENT_ID"> displays it. For a reply, pass inReplyTo and references from the original message's Message-ID headers so it threads.`,
       inputSchema: {
         to: z.array(z.string().max(320)).min(1).max(50),

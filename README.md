@@ -15,6 +15,8 @@ pi mcp login mailboxer-work
 
 Signing in always takes the account's current password (for iCloud, any valid app-specific password) and checks it live against the mail servers. Use a new one to reconnect after revoking or forgetting the old one: it replaces the stored password for every connection to that account.
 
+Agents read `https://YOUR-WORKER/llms.txt`, an [llms.txt](https://llmstxt.org) document generated for each instance: what mailboxer is, how to connect each agent (Claude Code, Codex, Pi, ChatGPT, Claude, others), OAuth discovery details, and the tool list. The landing page's setup prompt points there. The old address `/agent-setup/prompt.md` serves the same document.
+
 ## Mail events
 
 mailboxer pushes mailbox changes to MCP clients instead of making agents poll. Each IMAP mailbox is an MCP resource, `mailboxer://mailbox/{name}` (the name is URL-encoded, so `Archive/2026` becomes `mailboxer://mailbox/Archive%2F2026`). Reading it returns the mailbox's live counters (messages, unseen, UIDNEXT, UIDVALIDITY) and metadata for its 10 most recent messages. `resources/list` advertises the inbox.
@@ -185,6 +187,29 @@ jobs:
 ```
 
 The validation job is read-only and does not persist GitHub credentials while it installs or executes upstream code. Only after that job passes does a fresh publishing job receive `contents: write` and `pull-requests: write`, merge the exact upstream commit that was validated, and update the pull request. In the installation repository, go to **Settings > Actions > General > Workflow permissions** and enable **Allow GitHub Actions to create and approve pull requests**; an organization policy may prevent changing this setting. The workflow uses only the automatically provided `GITHUB_TOKEN`; it does not need a Cloudflare API token, account credentials, or mailbox secrets, and it never deploys directly. Merging the reviewed pull request into `main` is what triggers the Workers Build. If there are no upstream changes, the workflow exits without pushing a branch or creating a pull request. If the upstream merge conflicts or any check fails, the workflow stops before updating the sync branch or pull request, leaving the update for manual resolution.
+
+### Public pages and operator details
+
+Every instance serves its own documentation, privacy policy, terms, and support pages at `/docs`, `/privacy`, `/terms`, and `/support`, plus `/robots.txt` and `/sitemap.xml`. The landing page and these pages are rendered on the server, so they can be read without JavaScript.
+
+The legal pages describe what the software stores. Name yourself as the operator and give a contact address for support and deletion requests with these optional settings. Add them as secrets so that deployments from your repository keep them:
+
+```sh
+npx wrangler secret put OPERATOR_NAME   # for example "Jane Doe"
+npx wrangler secret put CONTACT_EMAIL   # for example "privacy@example.com"
+```
+
+Without them, the pages refer to "the person who runs" the instance's host. Review the policy and terms before offering your instance to other people: you are responsible for how it handles their data.
+
+### Listing in the MCP Registry
+
+`server.json` describes the hosted instance at `mailboxer.dev` for the [official MCP Registry](https://modelcontextprotocol.io/registry/about), under the `dev.mailboxer/*` namespace. Publishing proves ownership of the domain over HTTP:
+
+1. Generate a key pair: `openssl genpkey -algorithm Ed25519 -out key.pem`, and keep `key.pem` out of the repository.
+2. Set the public record as a secret: `npx wrangler secret put MCP_REGISTRY_AUTH` with the value `v=MCPv1; k=ed25519; p=<PUBLIC_KEY>`, where `<PUBLIC_KEY>` is `openssl pkey -in key.pem -pubout -outform DER | tail -c 32 | base64`. The Worker then serves it at `/.well-known/mcp-registry-auth`.
+3. Log in and publish: `mcp-publisher login http --domain mailboxer.dev --private-key <PRIVATE_KEY_HEX>` (from `openssl pkey -in key.pem -noout -text | grep -A3 priv | tail -n +2 | tr -d ' :\n'`), then `mcp-publisher publish`.
+
+Bump `version` in `server.json` for each new listing.
 
 ## Technical overview
 
