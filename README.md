@@ -19,6 +19,8 @@ Pi stores separate OAuth credentials for each name and URL. For other clients, c
 
 **Upgrading from multi-account support:** existing OAuth connections must reconnect. Sign in to each account separately; saved credentials remain available during sign-in, but sibling accounts are never included in the new connection. Existing vault records are retained for reconnecting remaining accounts. `list_accounts` is replaced by `get_account`, and resource tools no longer accept `accountId`. Register separate connections for any workflows that previously selected several accounts.
 
+Agents read `https://YOUR-WORKER/llms.txt`, an [llms.txt](https://llmstxt.org) document generated for each instance: what mailboxer is, how to connect each agent (Claude Code, Codex, Pi, ChatGPT, Claude, others), OAuth discovery details, and the tool list. The landing page's setup prompt points there. The old address `/agent-setup/prompt.md` serves the same document.
+
 ## Mail events
 
 mailboxer pushes mailbox changes to MCP clients instead of making agents poll. Each IMAP mailbox is an MCP resource, `mailboxer://mailbox/{name}` (the name is URL-encoded, so `Archive/2026` becomes `mailboxer://mailbox/Archive%2F2026`). Reading it returns the mailbox's live counters (messages, unseen, UIDNEXT, UIDVALIDITY) and metadata for its 10 most recent messages. `resources/list` advertises the inbox.
