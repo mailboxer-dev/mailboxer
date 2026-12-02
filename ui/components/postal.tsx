@@ -84,44 +84,54 @@ export function NumberBox({ n, active = true, done = false }: { n: number; activ
   );
 }
 
+const ROUTE_TITLE = (host: string) =>
+  `Your agent talks MCP to ${host}, which signs in to your own provider with your password and reaches your mail over IMAP and SMTP, your calendar over CalDAV, and your contacts over CardDAV.`;
+
+const SERVICES = [
+  { label: "Mail", protocol: "IMAP + SMTP" },
+  { label: "Calendar", protocol: "CalDAV" },
+  { label: "Contacts", protocol: "CardDAV" },
+];
+
 /**
  * The pneumatic route: the agent's request runs down one tube to this
  * mailboxer, which branches to the person's own services. A capsule runs the
- * line once on load (skipped under reduced motion).
+ * route to each service in turn (skipped under reduced motion). The capsules
+ * animate a stroke dash from a stylesheet class, because the CSP forbids
+ * inline style attributes.
  */
 export function TubeRoute({ host, className }: { host: string; className?: string }) {
-  const stations = [
-    { x: 40, label: "Your agent", sub: "ChatGPT, Claude, Codex" },
-    { x: 340, label: "mailboxer", sub: host },
-  ];
-  const branches = [
-    { y: 26, label: "Mail" },
-    { y: 70, label: "Calendar" },
-    { y: 114, label: "Contacts" },
-  ];
+  const branches = SERVICES.map((service, index) => ({ ...service, y: 36 + index * 64 }));
+  const branchPath = (y: number) => `C420 100 440 ${y} 520 ${y} H600`;
   return (
-    <svg viewBox="0 0 760 140" role="img" aria-labelledby="tube-route-title" className={cn("h-auto w-full text-ink", className)}>
-      <title id="tube-route-title">{`Your agent sends each request through ${host} to your mail, calendar, and contacts, and the answer comes straight back.`}</title>
+    <svg viewBox="0 0 760 196" role="img" aria-labelledby="tube-route-title" className={cn("h-auto w-full text-ink", className)}>
+      <title id="tube-route-title">{ROUTE_TITLE(host)}</title>
       <g fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M40 70H340" strokeWidth="6" />
-        <path d="M40 70H340" strokeWidth="2" stroke="var(--card-light)" strokeDasharray="1 11" />
+        <path d="M40 100H340" strokeWidth="6" />
+        <path d="M40 100H340" strokeWidth="2" stroke="var(--card-light)" strokeDasharray="1 11" />
         {branches.map((branch) => (
-          <path key={branch.label} d={`M340 70 C420 70 440 ${branch.y} 520 ${branch.y} H600`} strokeWidth="3" />
+          <path key={branch.label} d={`M340 100 ${branchPath(branch.y)}`} strokeWidth="3" />
         ))}
       </g>
-      <circle r="6" fill="var(--stamp)" className="tube-capsule motion-reduce:hidden" style={{ offsetPath: "path('M40 70H340')" }} />
-      {stations.map((station) => (
+      <g fill="none" stroke="var(--stamp)" strokeWidth="6" strokeLinecap="round" className="motion-reduce:hidden" aria-hidden="true">
+        {branches.map((branch, index) => (
+          <path key={branch.label} d={`M40 100H340 ${branchPath(branch.y)}`} pathLength={100} className={`tube-capsule tube-capsule-${index + 1}`} />
+        ))}
+      </g>
+      <text x={190} y={86} textAnchor="middle" className="fill-[var(--ink-soft)] font-sans text-[13px]">MCP, one sign-in</text>
+      {[{ x: 40, label: "Your agent", sub: "ChatGPT, Claude, Codex" }, { x: 340, label: "mailboxer", sub: host }].map((station) => (
         <g key={station.label}>
-          <circle cx={station.x} cy={70} r={13} fill="var(--card-light)" stroke="currentColor" strokeWidth="3" />
-          <circle cx={station.x} cy={70} r={5} fill="currentColor" />
-          <text x={station.x} y={106} textAnchor={station.x < 100 ? "start" : "middle"} dx={station.x < 100 ? -12 : 0} className="fill-current font-sans text-[15px] font-semibold">{station.label}</text>
-          <text x={station.x} y={124} textAnchor={station.x < 100 ? "start" : "middle"} dx={station.x < 100 ? -12 : 0} className="fill-[var(--ink-soft)] font-mono text-[12.5px]">{station.sub}</text>
+          <circle cx={station.x} cy={100} r={13} fill="var(--card-light)" stroke="currentColor" strokeWidth="3" />
+          <circle cx={station.x} cy={100} r={5} fill="currentColor" />
+          <text x={station.x} y={136} textAnchor={station.x < 100 ? "start" : "middle"} dx={station.x < 100 ? -12 : 0} className="fill-current font-sans text-[15px] font-semibold">{station.label}</text>
+          <text x={station.x} y={155} textAnchor={station.x < 100 ? "start" : "middle"} dx={station.x < 100 ? -12 : 0} className="fill-[var(--ink-soft)] font-mono text-[12.5px]">{station.sub}</text>
         </g>
       ))}
       {branches.map((branch) => (
         <g key={branch.label}>
           <circle cx={600} cy={branch.y} r={8} fill="var(--card-light)" stroke="currentColor" strokeWidth="2.5" />
-          <text x={618} y={branch.y + 5} className="fill-current font-sans text-[15px] font-semibold">{branch.label}</text>
+          <text x={618} y={branch.y} className="fill-current font-sans text-[15px] font-semibold">{branch.label}</text>
+          <text x={618} y={branch.y + 17} className="fill-[var(--ink-soft)] font-sans text-[13px]">{branch.protocol}</text>
         </g>
       ))}
     </svg>
@@ -130,23 +140,27 @@ export function TubeRoute({ host, className }: { host: string; className?: strin
 
 /** The same route, run down the card for narrow screens. */
 export function TubeRouteVertical({ host, className }: { host: string; className?: string }) {
-  const branches = [
-    { x: 40, label: "Mail" },
-    { x: 160, label: "Calendar" },
-    { x: 280, label: "Contacts" },
-  ];
+  const branches = SERVICES.map((service, index) => ({ ...service, x: 40 + index * 120 }));
+  const branchPath = (x: number) => `V176 C40 214 ${x} 212 ${x} 250 V262`;
+  const anchor = (x: number) => (x === 40 ? "start" : x === 280 ? "end" : "middle");
+  const shift = (x: number) => (x === 40 ? -10 : x === 280 ? 10 : 0);
   return (
-    <svg viewBox="0 0 320 260" role="img" aria-labelledby="tube-route-vertical-title" className={cn("h-auto w-full text-ink", className)}>
-      <title id="tube-route-vertical-title">{`Your agent sends each request through ${host} to your mail, calendar, and contacts, and the answer comes straight back.`}</title>
+    <svg viewBox="0 0 320 312" role="img" aria-labelledby="tube-route-vertical-title" className={cn("h-auto w-full text-ink", className)}>
+      <title id="tube-route-vertical-title">{ROUTE_TITLE(host)}</title>
       <g fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M40 24V128" strokeWidth="6" />
-        <path d="M40 24V128" strokeWidth="2" stroke="var(--card-light)" strokeDasharray="1 11" />
+        <path d="M40 24V136" strokeWidth="6" />
+        <path d="M40 24V136" strokeWidth="2" stroke="var(--card-light)" strokeDasharray="1 11" />
         {branches.map((branch) => (
-          <path key={branch.label} d={`M40 128 C40 168 ${branch.x} 164 ${branch.x} 204`} strokeWidth="3" />
+          <path key={branch.label} d={`M40 136 ${branchPath(branch.x)}`} strokeWidth="3" />
         ))}
       </g>
-      <circle r="6" fill="var(--stamp)" className="tube-capsule motion-reduce:hidden" style={{ offsetPath: "path('M40 24V128')" }} />
-      {[{ y: 24, label: "Your agent", sub: "ChatGPT, Claude, Codex" }, { y: 128, label: "mailboxer", sub: host }].map((station) => (
+      <g fill="none" stroke="var(--stamp)" strokeWidth="6" strokeLinecap="round" className="motion-reduce:hidden" aria-hidden="true">
+        {branches.map((branch, index) => (
+          <path key={branch.label} d={`M40 24V136 ${branchPath(branch.x)}`} pathLength={100} className={`tube-capsule tube-capsule-${index + 1}`} />
+        ))}
+      </g>
+      <text x={66} y={86} className="fill-[var(--ink-soft)] font-sans text-[13px]">MCP, one sign-in</text>
+      {[{ y: 24, label: "Your agent", sub: "ChatGPT, Claude, Codex" }, { y: 136, label: "mailboxer", sub: host }].map((station) => (
         <g key={station.label}>
           <circle cx={40} cy={station.y} r={13} fill="var(--card-light)" stroke="currentColor" strokeWidth="3" />
           <circle cx={40} cy={station.y} r={5} fill="currentColor" />
@@ -156,8 +170,9 @@ export function TubeRouteVertical({ host, className }: { host: string; className
       ))}
       {branches.map((branch) => (
         <g key={branch.label}>
-          <circle cx={branch.x} cy={212} r={8} fill="var(--card-light)" stroke="currentColor" strokeWidth="2.5" />
-          <text x={branch.x} y={244} textAnchor={branch.x === 40 ? "start" : branch.x === 280 ? "end" : "middle"} dx={branch.x === 40 ? -10 : branch.x === 280 ? 10 : 0} className="fill-current font-sans text-[15px] font-semibold">{branch.label}</text>
+          <circle cx={branch.x} cy={262} r={8} fill="var(--card-light)" stroke="currentColor" strokeWidth="2.5" />
+          <text x={branch.x} y={292} textAnchor={anchor(branch.x)} dx={shift(branch.x)} className="fill-current font-sans text-[15px] font-semibold">{branch.label}</text>
+          <text x={branch.x} y={309} textAnchor={anchor(branch.x)} dx={shift(branch.x)} className="fill-[var(--ink-soft)] font-sans text-[13px]">{branch.protocol}</text>
         </g>
       ))}
     </svg>

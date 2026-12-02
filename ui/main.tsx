@@ -785,6 +785,8 @@ function App({ page }: { page: UiPageModel }) {
   if (page.kind === "notice") return <NoticePage page={page} />;
   if (page.kind === "document") return <DocumentPage page={page} />;
   if (page.kind === "delete-account") return <DeleteAccountPage page={page} />;
+  // Guides are server-rendered without the client bundle.
+  if (page.kind === "guide") return null;
   return <AccountForm page={page} />;
 }
 

@@ -25,7 +25,8 @@ import {
 } from "./auth-ui";
 import { getCredentialsEncryptionSecret } from "./config";
 import { connectionNameFromResource } from "./connections";
-import { documentPageModel, isDocumentSlug, renderDocumentHtml, renderLandingHtml } from "../ui/server";
+import { documentPageModel, isDocumentSlug, renderDocumentHtml, renderGuideHtml, renderLandingHtml } from "../ui/server";
+import { guidePageModel } from "./guides";
 import { DOCUMENT_SLUGS, robotsText, sitemapXml } from "./site";
 import { deleteAccountData, findAccountsByAddress, touchAccountActivity } from "./retention";
 import { MailCredentialError } from "./credentials";
@@ -1108,6 +1109,11 @@ export function createCredentialAuthHandler(dependencies: CredentialAuthDependen
             const page = documentPageModel(documentSlug, url.origin, instanceOperator(env));
             return landingHtmlResponse(request, renderDocumentHtml(page));
           }
+          return methodNotAllowed("GET, HEAD");
+        }
+        const guide = guidePageModel(url.pathname, url.origin);
+        if (guide) {
+          if (request.method === "GET" || request.method === "HEAD") return landingHtmlResponse(request, renderGuideHtml(guide));
           return methodNotAllowed("GET, HEAD");
         }
         if (url.pathname === "/robots.txt" || url.pathname === "/sitemap.xml") {
