@@ -99,6 +99,23 @@ export interface NoticePageModel {
   next: string;
 }
 
+/**
+ * The self-service page that deletes a saved account. The person proves they
+ * own the address with its current password; `token` ties the form to the
+ * cookie set when the page was served.
+ */
+export interface DeleteAccountPageModel {
+  version: 1;
+  kind: "delete-account";
+  title: string;
+  token: string;
+  address: string;
+  message?: {
+    kind: "error" | "status";
+    text: string;
+  };
+}
+
 export type DocumentSlug = "docs" | "privacy" | "terms" | "support" | "legal";
 
 /** Who runs this instance, from the optional OPERATOR_NAME and CONTACT_EMAIL variables. */
@@ -129,7 +146,7 @@ export interface DocumentPageModel {
   operator: InstanceOperator;
 }
 
-export type UiPageModel = LandingPageModel | AuthPageModel | NoticePageModel | DocumentPageModel;
+export type UiPageModel = LandingPageModel | AuthPageModel | NoticePageModel | DocumentPageModel | DeleteAccountPageModel;
 
 function base64UrlEncodeUtf8(value: string): string {
   const bytes = new TextEncoder().encode(value);
@@ -189,9 +206,11 @@ export function renderUiPage(page: UiPageModel, options: RenderUiPageOptions = {
   const needsScript = page.kind !== "document";
   const noScriptMessage = page.kind === "notice" || page.kind === "account-form"
     ? "This authorization screen requires JavaScript."
-    : page.kind === "landing" && !options.markup
-      ? "This onboarding page requires JavaScript."
-      : "";
+    : page.kind === "delete-account"
+      ? "This page requires JavaScript."
+      : page.kind === "landing" && !options.markup
+        ? "This onboarding page requires JavaScript."
+        : "";
   const origin = "origin" in page ? page.origin : undefined;
   const socialImage = origin ? new URL("/mailboxer-logo.png", origin).toString() : undefined;
   const meta = [

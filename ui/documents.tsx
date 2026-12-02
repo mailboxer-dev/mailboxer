@@ -55,7 +55,10 @@ const toolGroups: ReadonlyArray<{ service: string; scope: string; tools: Readonl
   {
     service: "Account",
     scope: "any",
-    tools: [["get_account", "Shows which account this connection uses and which services are on. Never returns passwords or server details.", "read"]],
+    tools: [
+      ["get_account", "Shows which account this connection uses and which services are on. Never returns passwords or server details.", "read"],
+      ["delete_account", "Deletes this connection's saved account from mailboxer and disconnects every app using it. Needs the connected address as confirmation. Your mail stays at your provider.", "delete"],
+    ],
   },
   {
     service: "Mail",
@@ -173,7 +176,7 @@ function DocsContent({ page, host }: { page: DocumentPageModel; host: string }) 
       <Row id="data" title="Your data">
         <div className={prose}>
           <p>Messages, events, and contacts are fetched from your provider when your agent asks for them and passed straight back. mailboxer does not keep a copy. Your sign-in details are encrypted before they are stored. The <a href="/privacy" className={link}>privacy policy</a> has the details.</p>
-          <p>To disconnect, remove the connector from your agent and revoke the app password at your provider. To delete your saved account details, see <a href="/support" className={link}>support</a>. Accounts unused for {INACTIVE_ACCOUNT_MONTHS} months are deleted automatically.</p>
+          <p>To disconnect, remove the connector from your agent and revoke the app password at your provider. To delete your saved account details, use the <a href="/delete-account" className={link}>delete page</a> or ask your agent to use <span className="font-mono">delete_account</span>. Accounts unused for {INACTIVE_ACCOUNT_MONTHS} months are deleted automatically.</p>
         </div>
       </Row>
 
@@ -203,7 +206,7 @@ function PrivacyContent({ page, host }: { page: DocumentPageModel; host: string 
           <li>mailboxer stores your email address, the server settings for your account, and the password you give it, encrypted.</li>
           <li>It does not keep copies of your messages, events, or contacts. It reads them from your provider when your agent asks and passes them back.</li>
           <li>It does not sell your data, show ads, build profiles, or use your data to train AI models.</li>
-          <li>You can ask for your saved details to be deleted at any time. They are also deleted automatically after {INACTIVE_ACCOUNT_MONTHS} months without use.</li>
+          <li>You can delete your saved details yourself at any time, on the <a href="/delete-account" className={link}>delete page</a> or by asking your agent, and they are gone at once. They are also deleted automatically after {INACTIVE_ACCOUNT_MONTHS} months without use.</li>
         </ul>
       </Row>
 
@@ -268,6 +271,7 @@ function PrivacyContent({ page, host }: { page: DocumentPageModel; host: string 
           <ul className={list}>
             <li>Stop access at any time by removing the connector from your agent, or by revoking the app password at your provider. Revoking the password stops mailboxer immediately.</li>
             <li>Change the services or settings for your account by connecting again from your agent.</li>
+            <li>Delete your saved details yourself, at once, on the <a href="/delete-account" className={link}>delete page</a>: enter your address and the password that works for it today. Your agent can also do it with the <span className="font-mono">delete_account</span> tool. Every app connected to the account loses access at the same time.</li>
             <li>Ask for a copy of your saved details in a portable format, or for them to be corrected or deleted, by contacting <Contact operator={page.operator} />. Requests are answered within one month, and deletion is done within that time.</li>
           </ul>
           <p>If you are in the European Union or the United Kingdom, you also have the right to object, to restrict processing, and to complain to your data protection authority. In France, that is the CNIL.</p>
@@ -319,7 +323,7 @@ function TermsContent({ page, host }: { page: DocumentPageModel; host: string })
       </Row>
 
       <Row title="Ending access">
-        <p className="text-[17px] leading-7">You can stop at any time by removing the connector and revoking your app password, and ask for your details to be deleted through <a href="/support" className={link}>support</a>. An account unused for {INACTIVE_ACCOUNT_MONTHS} months is deleted automatically. Access may be suspended for an account that breaks these terms or puts the service at risk.</p>
+        <p className="text-[17px] leading-7">You can stop at any time by removing the connector and revoking your app password, and delete your details yourself on the <a href="/delete-account" className={link}>delete page</a>. An account unused for {INACTIVE_ACCOUNT_MONTHS} months is deleted automatically. Access may be suspended for an account that breaks these terms or puts the service at risk.</p>
       </Row>
 
       <Row title="Warranty and liability">
@@ -385,10 +389,11 @@ function SupportContent({ page, host }: { page: DocumentPageModel; host: string 
 
       <Row title="Contact">
         <div className={prose}>
+          <p>To delete your saved account, use the <a href="/delete-account" className={link}>delete page</a>: it takes effect at once.</p>
           {page.operator.email ? (
-            <p>For anything about your account at <Typed>{host}</Typed>, including deleting your saved details, write to <Contact operator={page.operator} />. Please send it from the address you connected, so the request can be verified.</p>
+            <p>For anything else about your account at <Typed>{host}</Typed>, write to <Contact operator={page.operator} />. Please send it from the address you connected, so the request can be verified.</p>
           ) : (
-            <p>For anything about your account at <Typed>{host}</Typed>, including deleting your saved details, contact the person who runs it.</p>
+            <p>For anything else about your account at <Typed>{host}</Typed>, contact the person who runs it.</p>
           )}
           <p>To report a bug or suggest an improvement to the software, <a href={ISSUES_URL} target="_blank" rel="noreferrer" className={link}>open an issue on GitHub</a>. Issues are public, so never include passwords, message content, or other private details.</p>
         </div>

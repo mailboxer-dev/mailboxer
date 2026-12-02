@@ -2,6 +2,7 @@ import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";
 import type {
   AuthPageModel,
+  DeleteAccountPageModel,
   NoticePageModel,
   TlsMode,
   UiPageModel,
@@ -343,6 +344,7 @@ const PENDING_LABEL: Record<string, string> = {
   unlock: "Checking your account…",
   discover: "Finding your settings…",
   verify: "Checking your account…",
+  delete: "Checking and deleting…",
 };
 
 /** Posts once, keeps the clicked button's value, and stamps the pending state. */
@@ -719,10 +721,70 @@ function NoticePage({ page }: { page: NoticePageModel }) {
   );
 }
 
+/** Self-service deletion: the current password proves ownership, checked live with the provider. */
+function DeleteAccountPage({ page }: { page: DeleteAccountPageModel }) {
+  const { pending, onSubmit } = useSubmitOnce();
+  const hasError = page.message?.kind === "error";
+  return (
+    <CardShell>
+      <h1 className="text-[2rem] leading-[1.1] font-bold tracking-[-0.025em] text-balance sm:text-[2.375rem]">{page.title}</h1>
+      <p className="mt-3 text-[16.5px] leading-7 text-ink-soft">
+        mailboxer keeps your email address, server settings and password, encrypted, so your agent can reach your mailbox.
+        Enter the address and the password that works for it today to delete them. Every app connected to this address loses access right away.
+      </p>
+      {page.message ? (
+        <div
+          id={ERROR_ID}
+          role={hasError ? "alert" : "status"}
+          className={cn(
+            "mt-6 border-[1.5px] px-4 py-3 text-[15px] leading-6",
+            hasError ? "border-correction text-correction" : "border-ink/50 text-ink",
+          )}
+        >
+          {page.message.text}
+        </div>
+      ) : null}
+      <form method="post" action="/delete-account" onSubmit={onSubmit} aria-busy={pending ? true : undefined} className="mt-8">
+        <Hidden name="delete_token" value={page.token} />
+        <div className="grid gap-6">
+          <TextField
+            id="delete-address"
+            label="Email address"
+            name="address"
+            type="email"
+            autoComplete="username"
+            maxLength={320}
+            defaultValue={page.address}
+            placeholder="you@example.com"
+            autoFocus={!page.address}
+            required
+            aria-invalid={hasError || undefined}
+          />
+          <PasswordField
+            id="delete-password"
+            name="password"
+            label="Current password"
+            autoFocus={Boolean(page.address)}
+            invalid={hasError}
+            hint="mailboxer checks it with your provider and doesn't keep it. For iCloud and other providers that use app passwords, you can create a new one: the one you saved before isn't needed."
+          />
+        </div>
+        <div className="mt-9">
+          <PrimaryStamp value="delete" pending={pending}>Delete my account</PrimaryStamp>
+        </div>
+        <p className="mt-6 text-[14px] leading-6 text-ink-soft">
+          Your mail, calendars and contacts at your provider are not touched. You can connect again later by signing in from your app.
+        </p>
+      </form>
+    </CardShell>
+  );
+}
+
 function App({ page }: { page: UiPageModel }) {
   if (page.kind === "landing") return <LandingPage page={page} />;
   if (page.kind === "notice") return <NoticePage page={page} />;
   if (page.kind === "document") return <DocumentPage page={page} />;
+  if (page.kind === "delete-account") return <DeleteAccountPage page={page} />;
   return <AccountForm page={page} />;
 }
 
