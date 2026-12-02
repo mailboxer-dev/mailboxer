@@ -1,0 +1,49 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  // Black-box watchdog for a mailboxer deployment. Deploy it separately from the
+  // main Worker so it keeps alerting when the main Worker is down or misconfigured:
+  //   npx wrangler deploy -c monitor/wrangler.jsonc
+  "name": "mailboxer-monitor",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-27",
+  "workers_dev": true,
+  "triggers": {
+    // Every 5 minutes. With FAILURE_THRESHOLD=2 an outage alerts within ~10 minutes.
+    "crons": ["*/5 * * * *"]
+  },
+  "vars": {
+    "TARGET_URL": "https://mailboxer.dev",
+    "SLOW_MS": "3000",
+    "TIMEOUT_MS": "10000",
+    "FAILURE_THRESHOLD": "2",
+    "REMINDER_HOURS": "6",
+    "METRICS_DATASET": "mailboxer_metrics",
+    "ERROR_RATE_WINDOW_MINUTES": "15",
+    "MAX_ERROR_RATE": "0.2",
+    "MIN_EVENTS": "10"
+  },
+  // Optional secrets (wrangler secret put <NAME> -c monitor/wrangler.jsonc):
+  //   ALERT_WEBHOOK_URL  Slack, Discord, Google Chat, or generic JSON webhook
+  //   CF_ACCOUNT_ID      enables the error-rate check, with CF_API_TOKEN
+  //   CF_API_TOKEN       token with "Account Analytics: Read"
+  //   MONITOR_TOKEN      allows POST /run with "Authorization: Bearer <token>"
+  "kv_namespaces": [
+    {
+      "binding": "MONITOR_STATE"
+    }
+  ],
+  "analytics_engine_datasets": [
+    {
+      "binding": "MONITOR_METRICS",
+      "dataset": "mailboxer_monitor"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": false,
+      "persist": true
+    }
+  }
+}

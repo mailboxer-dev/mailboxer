@@ -20,6 +20,7 @@
   "include": [
     "worker-configuration.d.ts",
     "src/**/*.ts",
+    "monitor/src/**/*.ts",
     "ui/**/*.ts",
     "ui/**/*.tsx",
     "tests/**/*.ts",

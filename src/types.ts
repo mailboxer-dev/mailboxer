@@ -34,7 +34,10 @@ export function restrictPropsToTokenScope(props: unknown, scopes: string[]): Aut
 
 export const restrictMailPropsToTokenScope = restrictPropsToTokenScope;
 
-export type AppEnv = Env & {
+/** Telemetry bindings are optional so installations without them keep working. */
+export type AppEnv = Omit<Env, "METRICS" | "CF_VERSION_METADATA"> & {
+  METRICS?: AnalyticsEngineDataset;
+  CF_VERSION_METADATA?: WorkerVersionMetadata;
   OAUTH_PROVIDER: OAuthHelpers;
   MAIL_CREDENTIALS_ENCRYPTION_KEY: string;
 };

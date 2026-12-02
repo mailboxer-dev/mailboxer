@@ -11,6 +11,8 @@
     "start": "npm run dev",
     "deploy": "wrangler deploy",
     "deploy:dry": "wrangler deploy --dry-run",
+    "monitor:deploy": "wrangler deploy -c monitor/wrangler.jsonc",
+    "monitor:dev": "wrangler dev -c monitor/wrangler.jsonc --test-scheduled",
     "cf-typegen": "wrangler types",
     "type-check": "tsc --noEmit",
     "test": "vitest run",
@@ -21,6 +23,9 @@
     "bindings": {
       "OAUTH_KV": {
         "description": "OAuth sessions, tokens, and encrypted account details. Give this shared namespace a unique name such as `<worker-name>-oauth`."
+      },
+      "METRICS": {
+        "description": "Workers Analytics Engine dataset for request and MCP tool metrics. Optional; the default `mailboxer_metrics` is created automatically."
       },
       "MAIL_CREDENTIALS_ENCRYPTION_KEY": {
         "description": "Encryption key for stored account credentials. Generate with `openssl rand -hex 32`; do not reuse an email password."

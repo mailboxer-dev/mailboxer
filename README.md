@@ -176,3 +176,22 @@ The validation job is read-only and does not persist GitHub credentials while it
 ## Technical overview
 
 mailboxer is a stateless TypeScript Cloudflare Worker with a bundled OAuth server and MCP endpoint. It stores OAuth records and encrypted account settings in Cloudflare KV, while messages, searches, calendars, and contacts are always fetched live from IMAP, SMTP, CalDAV, or CardDAV. It uses no database, mailbox cache, search index, Durable Object, or persistent protocol connection.
+
+## Observability and monitoring
+
+Workers Observability (logs and traces) is enabled in `wrangler.jsonc`. On top of the automatic traces, mailboxer adds:
+
+- **Spans** around every MCP tool call, IMAP and SMTP command, DAV request, and account discovery step, with `mcp.tool.outcome`, `mcp.tool.duration_ms`, and `error.type` on tool spans.
+- **Structured logs**: one `http_request` line per request (route bucket, method, status, duration) and one `mcp_tool_completed` line per tool call (tool, outcome, duration, error class, hashed account key). Failures keep the existing redacted `*_failed` events. No log line carries message content, addresses, hostnames, or credentials.
+- **Metrics** in the Workers Analytics Engine dataset `mailboxer_metrics` (binding `METRICS`, optional): `blob1` kind (`http` or `tool`), `blob2` route bucket or tool name, `blob3` outcome, `blob4` error class, `blob5` HTTP method, `blob6` Worker version, `double1` duration in ms, `double2` HTTP status. For example, the tool error rate over the last hour:
+
+  ```sql
+  SELECT blob2 AS tool, SUM(_sample_interval) AS calls, sumIf(_sample_interval, blob3 = 'error') AS errors
+  FROM mailboxer_metrics
+  WHERE blob1 = 'tool' AND timestamp > NOW() - INTERVAL '1' HOUR
+  GROUP BY tool ORDER BY errors DESC
+  ```
+
+- **Readiness probe** at `GET /health/ready`: checks that `OAUTH_KV` answers and that the encryption key is configured, and returns HTTP 503 otherwise. `GET /health` stays a plain liveness check.
+
+[`monitor/`](./monitor/README.md) contains a separate scheduled Worker that checks these endpoints and the error rate every five minutes and sends alerts to a webhook.
