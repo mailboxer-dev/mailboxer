@@ -33,4 +33,44 @@ describe("IMAP metadata parser", () => {
   it("combines wrapped SEARCH result lines", () => {
     expect(parseSearchResponse(["* SEARCH 9 8", "* SEARCH 7", "A0002 OK SEARCH completed"])).toEqual([9, 8, 7]);
   });
+
+  it("decodes RFC 2047 subjects and display names", () => {
+    const metadata = parseFetchMetadata([
+      '* 3 FETCH (UID 3 ENVELOPE (NIL "=?UTF-8?Q?R=C3=A9union_d=C3=A9cembre?=" (("=?ISO-8859-1?Q?Andr=E9?=" NIL "andre" "example.fr")) NIL NIL NIL NIL NIL NIL NIL) BODYSTRUCTURE ("TEXT" "PLAIN" NIL NIL NIL "7BIT" "1" "1"))',
+      "A0001 OK FETCH completed",
+    ]);
+    expect(metadata?.subject).toBe("Réunion décembre");
+    expect(metadata?.from).toEqual([{ name: "André", address: "andre@example.fr" }]);
+  });
+
+  it("splices IMAP literals back into ENVELOPE fields", () => {
+    const subject = 'Quote "this" please';
+    const metadata = parseFetchMetadata(
+      [
+        `* 4 FETCH (UID 4 ENVELOPE (NIL {${subject.length}}`,
+        ' (("Bob" NIL "bob" "example.com")) NIL NIL NIL NIL NIL NIL "<id@example.com>") BODYSTRUCTURE ("TEXT" "PLAIN" NIL NIL NIL "7BIT" "1" "1"))',
+        "A0001 OK FETCH completed",
+      ],
+      [new TextEncoder().encode(subject)],
+    );
+    expect(metadata?.subject).toBe(subject);
+    expect(metadata?.from).toEqual([{ name: "Bob", address: "bob@example.com" }]);
+    expect(metadata?.messageId).toBe("<id@example.com>");
+  });
+
+  it("decodes RFC 2231 and RFC 2047 attachment filenames", () => {
+    const metadata = parseFetchMetadata([
+      '* 5 FETCH (UID 5 BODYSTRUCTURE (("TEXT" "PLAIN" NIL NIL NIL "7BIT" "1" "1")'
+        + ' ("APPLICATION" "PDF" NIL NIL NIL "BASE64" "4" NIL ("ATTACHMENT" ("FILENAME*" "utf-8\'\'R%C3%A9sum%C3%A9.pdf")) NIL)'
+        + ' ("IMAGE" "PNG" ("NAME" "=?UTF-8?B?w6l0w6kucG5n?=") NIL NIL "BASE64" "4" NIL NIL NIL)'
+        + ' ("TEXT" "CSV" NIL NIL NIL "BASE64" "4" "1" NIL ("ATTACHMENT" ("FILENAME*0*" "utf-8\'\'donn%C3%A9es_" "FILENAME*1" "2026.csv")) NIL)'
+        + ' "MIXED"))',
+      "A0001 OK FETCH completed",
+    ]);
+    expect(metadata?.attachments.map((attachment) => attachment.filename)).toEqual([
+      "Résumé.pdf",
+      "été.png",
+      "données_2026.csv",
+    ]);
+  });
 });

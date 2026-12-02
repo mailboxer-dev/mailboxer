@@ -18,6 +18,9 @@ import { protocolCommandName, withSpan } from "../tracing";
 
 const IMAP_TIMEOUT_MS = 30_000;
 const MAX_PROTOCOL_LITERAL_BYTES = MAX_MESSAGE_BYTES;
+const MAX_PROTOCOL_LINE_BYTES = 256 * 1024;
+// `* SEARCH` returns every matching UID on one line; large mailboxes need ~8 bytes per message.
+const MAX_SEARCH_LINE_BYTES = 8 * 1024 * 1024;
 
 export class ImapProtocolError extends Error {
   constructor(message: string) {
@@ -178,11 +181,15 @@ export class ImapClient {
     }
   }
 
-  private async readResponse(tag: string, maxLiteralBytes: number): Promise<ImapResponse> {
+  private async readResponse(
+    tag: string,
+    maxLiteralBytes: number,
+    maxLineBytes = MAX_PROTOCOL_LINE_BYTES,
+  ): Promise<ImapResponse> {
     const lines: string[] = [];
     const literals: Uint8Array[] = [];
     while (true) {
-      let line = await withTimeout(this.connection.readLine(), IMAP_TIMEOUT_MS, "IMAP response");
+      let line = await withTimeout(this.connection.readLine(maxLineBytes), IMAP_TIMEOUT_MS, "IMAP response");
       while (true) {
         lines.push(line);
         const literal = line.match(/\{(\d+)(?:\+)?\}$/u);
@@ -208,7 +215,11 @@ export class ImapClient {
     }
   }
 
-  private async command(command: string, maxLiteralBytes = MAX_PROTOCOL_LITERAL_BYTES): Promise<ImapResponse> {
+  private async command(
+    command: string,
+    maxLiteralBytes = MAX_PROTOCOL_LITERAL_BYTES,
+    maxLineBytes = MAX_PROTOCOL_LINE_BYTES,
+  ): Promise<ImapResponse> {
     return withSpan(
       "mail.imap.command",
       {
@@ -218,7 +229,7 @@ export class ImapClient {
       async (span) => {
         const tag = this.nextTag();
         await this.connection.writeText(`${tag} ${command}\r\n`);
-        const response = await this.readResponse(tag, maxLiteralBytes);
+        const response = await this.readResponse(tag, maxLiteralBytes, maxLineBytes);
         span.setAttribute("mail.imap.response_status", response.status);
         span.setAttribute("mail.imap.literal_count", response.literals.length);
         if (response.status !== "OK") {
@@ -264,7 +275,11 @@ export class ImapClient {
       },
       async (span) => {
         await this.selectMailbox(mailbox, true);
-        const response = await this.command(`UID SEARCH ${compileSearch(filters)}`);
+        const response = await this.command(
+          `UID SEARCH ${compileSearch(filters)}`,
+          MAX_PROTOCOL_LITERAL_BYTES,
+          MAX_SEARCH_LINE_BYTES,
+        );
         const uids = parseSearchResponse(response.lines);
         span.setAttribute("mail.imap.result_uid_count", uids.length);
         return uids;
@@ -280,7 +295,7 @@ export class ImapClient {
         `UID FETCH ${uid} (UID FLAGS RFC822.SIZE INTERNALDATE ENVELOPE BODYSTRUCTURE)`,
         512 * 1024,
       );
-      const metadata = parseFetchMetadata(response.lines);
+      const metadata = parseFetchMetadata(response.lines, response.literals);
       if (!metadata) throw new ImapProtocolError("IMAP response did not contain message metadata");
       span.setAttribute("mail.imap.message_size_bytes", metadata.size);
       span.setAttribute("mail.imap.attachment_count", metadata.attachments.length);
@@ -366,7 +381,7 @@ export class ImapClient {
           return;
         }
         if (!this.supports("UIDPLUS")) {
-          throw new ImapProtocolError("The iCloud IMAP server does not advertise MOVE or UIDPLUS");
+          throw new ImapProtocolError("The IMAP server does not advertise MOVE or UIDPLUS");
         }
         span.setAttribute("mail.imap.move_strategy", "copy_delete");
         await this.command(`UID COPY ${uidSet} ${quoteImapMailboxName(destination)}`);
