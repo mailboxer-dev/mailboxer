@@ -57,7 +57,26 @@ export class SocketConnection {
 
   async readExactly(length: number): Promise<Uint8Array> {
     if (!Number.isSafeInteger(length) || length < 0) throw new Error("Invalid socket read length");
-    while (this.buffer.length < length) await this.pull();
+    if (this.buffer.length < length) {
+      // Collect chunks and concatenate once: appending to one growing buffer
+      // copies it on every TLS record, which is quadratic for multi-megabyte
+      // literals such as attachments.
+      const chunks: Uint8Array[] = [this.buffer];
+      let total = this.buffer.length;
+      while (total < length) {
+        const result = await this.reader.read();
+        if (result.done || !result.value) throw new Error("Remote socket closed");
+        chunks.push(result.value);
+        total += result.value.length;
+      }
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.length;
+      }
+      this.buffer = merged;
+    }
     const bytes = this.buffer.slice(0, length);
     this.buffer = this.buffer.slice(length);
     return bytes;

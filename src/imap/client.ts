@@ -4,9 +4,11 @@ import {
   quoteImapMailboxName,
   quoteImapString,
 } from "./codec";
-import { parseFetchMetadata, parseListLine, parseSearchResponse } from "./parsers";
+import { parseFetchStructure, parseListLine, parseSearchResponse, type TextBodyPart } from "./parsers";
 import {
   MAX_ATTACHMENT_BYTES,
+  MAX_COMPOSED_MESSAGE_BYTES,
+  MAX_ENCODED_ATTACHMENT_BYTES,
   MAX_MESSAGE_BYTES,
   type Mailbox,
   type MessageMetadata,
@@ -273,6 +275,10 @@ export class ImapClient {
   }
 
   async fetchMetadata(mailbox: string, uid: number): Promise<MessageMetadata> {
+    return (await this.fetchStructure(mailbox, uid)).metadata;
+  }
+
+  async fetchStructure(mailbox: string, uid: number): Promise<{ metadata: MessageMetadata; textParts: TextBodyPart[] }> {
     if (!Number.isSafeInteger(uid) || uid < 1) throw new Error("UID must be a positive integer");
     return withSpan("mail.imap.fetch_metadata", {}, async (span) => {
       await this.selectMailbox(mailbox, true);
@@ -280,12 +286,22 @@ export class ImapClient {
         `UID FETCH ${uid} (UID FLAGS RFC822.SIZE INTERNALDATE ENVELOPE BODYSTRUCTURE)`,
         512 * 1024,
       );
-      const metadata = parseFetchMetadata(response.lines);
-      if (!metadata) throw new ImapProtocolError("IMAP response did not contain message metadata");
-      span.setAttribute("mail.imap.message_size_bytes", metadata.size);
-      span.setAttribute("mail.imap.attachment_count", metadata.attachments.length);
-      return metadata;
+      const structure = parseFetchStructure(response.lines, response.literals);
+      if (!structure) throw new ImapProtocolError("IMAP response did not contain message metadata");
+      span.setAttribute("mail.imap.message_size_bytes", structure.metadata.size);
+      span.setAttribute("mail.imap.attachment_count", structure.metadata.attachments.length);
+      return structure;
     });
+  }
+
+  /** Fetches only the header block of a message, bounded to 256 KiB. */
+  async fetchHeader(mailbox: string, uid: number): Promise<Uint8Array> {
+    if (!Number.isSafeInteger(uid) || uid < 1) throw new Error("UID must be a positive integer");
+    await this.selectMailbox(mailbox, true);
+    const response = await this.command(`UID FETCH ${uid} (UID BODY.PEEK[HEADER])`, 256 * 1024);
+    const raw = response.literals[0];
+    if (!raw) throw new ImapProtocolError("IMAP response did not contain message headers");
+    return raw;
   }
 
   async fetchRaw(mailbox: string, uid: number, expectedSize?: number): Promise<Uint8Array> {
@@ -313,10 +329,16 @@ export class ImapClient {
     );
   }
 
+  /**
+   * Fetches one body part in its transfer encoding. `expectedSize` is the
+   * BODYSTRUCTURE size, which is the encoded size (base64 is ~4/3 of the
+   * decoded bytes), so it is checked against the encoded limit; callers check
+   * the decoded size against MAX_ATTACHMENT_BYTES.
+   */
   async fetchBodyPart(mailbox: string, uid: number, part: string, expectedSize?: number): Promise<Uint8Array> {
     if (!Number.isSafeInteger(uid) || uid < 1) throw new Error("UID must be a positive integer");
     if (!/^\d+(?:\.\d+)*$/u.test(part)) throw new Error("Invalid IMAP body part");
-    if (expectedSize !== undefined && expectedSize > MAX_ATTACHMENT_BYTES) {
+    if (expectedSize !== undefined && expectedSize > MAX_ENCODED_ATTACHMENT_BYTES) {
       throw new MessageTooLargeError(`Attachment exceeds ${MAX_ATTACHMENT_BYTES} bytes`);
     }
     return withSpan(
@@ -326,7 +348,7 @@ export class ImapClient {
         await this.selectMailbox(mailbox, true);
         const response = await this.command(
           `UID FETCH ${uid} (UID BODY.PEEK[${part}])`,
-          MAX_ATTACHMENT_BYTES * 2,
+          MAX_ENCODED_ATTACHMENT_BYTES,
         );
         const raw = response.literals[0];
         if (!raw) throw new ImapProtocolError("IMAP response did not contain attachment content");
@@ -415,7 +437,7 @@ export class ImapClient {
       async (span) => {
         const sent = (await this.listMailboxes()).find((candidate) => candidate.specialUse?.toLowerCase() === "\\sent");
         if (!sent) throw new ImapProtocolError("No IMAP mailbox advertised with the \\Sent special-use flag");
-        if (raw.byteLength > MAX_MESSAGE_BYTES) throw new MessageTooLargeError("Sent message is too large");
+        if (raw.byteLength > MAX_COMPOSED_MESSAGE_BYTES) throw new MessageTooLargeError("Sent message is too large");
         const tag = this.nextTag();
         await this.connection.writeText(
           `${tag} APPEND ${quoteImapMailboxName(sent.name)} (\\Seen) {${raw.byteLength}}\r\n`,

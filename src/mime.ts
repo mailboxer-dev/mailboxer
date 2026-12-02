@@ -3,17 +3,23 @@ import {
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENT_COUNT,
   MAX_COMPOSED_MESSAGE_BYTES,
+  MAX_INLINE_ATTACHMENT_BYTES,
   MAX_MESSAGE_BYTES,
   type AttachmentPart,
   type MessageMetadata,
   type ParsedMessage,
 } from "./types";
 import { containsAsciiControl } from "./security";
+import { encodeHeaderWords, formatMimeParameter } from "./encoded-words";
 
 export interface ComposeAttachment {
   filename: string;
   mimeType: string;
   contentBase64: string;
+  /**
+   * With a contentId and an HTML body, the part is sent inline in a
+   * multipart/related container so `<img src="cid:...">` resolves.
+   */
   contentId?: string;
 }
 
@@ -28,13 +34,17 @@ export interface ComposeInput {
   html?: string;
   attachments?: ComposeAttachment[];
   messageId?: string;
+  inReplyTo?: string;
+  references?: string[];
   date?: Date;
 }
 
 function base64Encode(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
+  const chunks: string[] = [];
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    chunks.push(String.fromCharCode(...bytes.subarray(index, index + 0x8000)));
+  }
+  return btoa(chunks.join(""));
 }
 
 export function encodeBase64(bytes: Uint8Array): string {
@@ -57,14 +67,14 @@ function normalizeCrlf(value: string): string {
 function encodeHeader(value: string): string {
   if (containsAsciiControl(value)) throw new Error("Header contains an invalid control character");
   if (/^[\x20-\x7e]*$/u.test(value)) return value;
-  return `=?UTF-8?B?${base64Encode(new TextEncoder().encode(value))}?=`;
+  return encodeHeaderWords(value);
 }
 
 function parseMailbox(value: string): { name: string; address: string } {
   const input = value.trim();
   if (containsAsciiControl(input)) throw new Error("Address contains an injection character");
   const display = input.match(/^(.+?)\s*<([^<>\s]+)>$/u);
-  const name = display ? display[1].trim() : "";
+  const name = display ? display[1].trim().replace(/^"(.*)"$/u, "$1") : "";
   const address = (display ? display[2] : input).trim();
   if (
     address.length > 320 ||
@@ -84,8 +94,12 @@ export function validateAddress(value: string): string {
 function formatMailbox(value: string): string {
   const parsed = parseMailbox(value);
   if (!parsed.name) return parsed.address;
-  const encodedName = `=?UTF-8?B?${base64Encode(new TextEncoder().encode(parsed.name))}?=`;
-  return `${encodedName} <${parsed.address}>`;
+  return `${encodeHeaderWords(parsed.name)} <${parsed.address}>`;
+}
+
+/** Joins addresses with folding so a long recipient list stays within the 998-octet line limit. */
+function addressHeader(name: string, values: string[]): string {
+  return `${name}: ${values.join(",\r\n ")}`;
 }
 
 function normalizeFilename(value: string): string {
@@ -99,7 +113,7 @@ function normalizeFilename(value: string): string {
   ) {
     throw new Error("Attachment filename is invalid");
   }
-  return filename.replace(/"/gu, "'");
+  return filename;
 }
 
 function wrapBase64(value: string): string {
@@ -108,15 +122,76 @@ function wrapBase64(value: string): string {
   return lines.join("\r\n");
 }
 
-function bodyPart(contentType: string, content: string, boundary?: string): string {
-  const header = boundary
-    ? `Content-Type: ${contentType}; boundary="${boundary}"`
-    : `Content-Type: ${contentType}; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit`;
-  return `${header}\r\n\r\n${content}`;
+function isQpLiteral(byte: number): boolean {
+  return (byte >= 33 && byte <= 126 && byte !== 61) || byte === 32 || byte === 9;
+}
+
+function hexByte(byte: number): string {
+  return `=${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+}
+
+/** RFC 2045 quoted-printable for CRLF-normalized text, with soft breaks at 76 characters. */
+export function encodeQuotedPrintable(text: string): string {
+  return text.split("\r\n").map((line) => {
+    const bytes = new TextEncoder().encode(line);
+    const output: string[] = [];
+    let current = "";
+    bytes.forEach((byte, index) => {
+      const last = index === bytes.length - 1;
+      // Trailing whitespace is encoded so transports cannot strip it, and a
+      // leading period is encoded so naive SMTP relays cannot mangle it.
+      let token = isQpLiteral(byte) && !(last && (byte === 32 || byte === 9)) ? String.fromCharCode(byte) : hexByte(byte);
+      if (byte === 0x2e && current === "") token = hexByte(byte);
+      if (current.length + token.length > (last ? 76 : 75)) {
+        output.push(`${current}=`);
+        current = token === "." ? hexByte(byte) : token;
+      } else {
+        current += token;
+      }
+    });
+    output.push(current);
+    return output.join("\r\n");
+  }).join("\r\n");
+}
+
+function textPart(mimeType: "text/plain" | "text/html", content: string): string {
+  // 7bit is only valid for ASCII with lines up to 998 octets; anything else is
+  // quoted-printable so it survives servers that lack 8BITMIME.
+  const sevenBit = /^[\x00-\x7f]*$/u.test(content) && content.split("\r\n").every((line) => line.length <= 998);
+  return sevenBit
+    ? `Content-Type: ${mimeType}; charset=UTF-8\r\nContent-Transfer-Encoding: 7bit\r\n\r\n${content}`
+    : `Content-Type: ${mimeType}; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n${encodeQuotedPrintable(content)}`;
+}
+
+function multipart(subtype: string, parts: string[], extra = ""): string {
+  const boundary = createBoundary(subtype);
+  return `Content-Type: multipart/${subtype}; boundary="${boundary}"${extra}\r\n\r\n${parts.map((part) => `--${boundary}\r\n${part}\r\n`).join("")}--${boundary}--`;
 }
 
 function createBoundary(prefix: string): string {
   return `----mailboxer-${prefix}-${crypto.randomUUID()}`;
+}
+
+function attachmentPart(attachment: ComposeAttachment, inline: boolean): string {
+  const filename = normalizeFilename(attachment.filename);
+  const bytes = decodeBase64(attachment.contentBase64);
+  if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+    throw new Error(`Attachment ${filename} exceeds ${MAX_ATTACHMENT_BYTES} bytes`);
+  }
+  if (!/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/u.test(attachment.mimeType)) {
+    throw new Error(`Attachment ${filename} has an invalid MIME type`);
+  }
+  const headers = [
+    `Content-Type: ${attachment.mimeType.toLowerCase()};\r\n ${formatMimeParameter("name", filename)}`,
+    "Content-Transfer-Encoding: base64",
+    `Content-Disposition: ${inline ? "inline" : "attachment"};\r\n ${formatMimeParameter("filename", filename)}`,
+  ];
+  if (attachment.contentId) {
+    if (containsAsciiControl(attachment.contentId) || /[<>\s]/u.test(attachment.contentId)) throw new Error("Attachment content ID is invalid");
+    headers.push(`Content-ID: <${attachment.contentId}>`);
+  }
+  // Re-encode from the decoded bytes so the output is canonical base64.
+  return `${headers.join("\r\n")}\r\n\r\n${wrapBase64(base64Encode(bytes))}`;
 }
 
 function composeBody(input: ComposeInput): string {
@@ -128,43 +203,26 @@ function composeBody(input: ComposeInput): string {
 
   let body: string;
   if (text !== null && html !== null) {
-    const boundary = createBoundary("alternative");
-    body = bodyPart(
-      "multipart/alternative",
-      `--${boundary}\r\n${bodyPart("text/plain", text)}\r\n--${boundary}\r\n${bodyPart("text/html", html)}\r\n--${boundary}--`,
-      boundary,
-    );
+    body = multipart("alternative", [textPart("text/plain", text), textPart("text/html", html)]);
   } else if (text !== null) {
-    body = bodyPart("text/plain", text);
+    body = textPart("text/plain", text);
   } else {
-    body = bodyPart("text/html", html ?? "");
+    body = textPart("text/html", html ?? "");
   }
 
-  if (!attachments.length) return body;
-  const mixedBoundary = createBoundary("mixed");
-  const parts = [`--${mixedBoundary}\r\n${body}`];
-  for (const attachment of attachments) {
-    const filename = normalizeFilename(attachment.filename);
-    const bytes = decodeBase64(attachment.contentBase64);
-    if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
-      throw new Error(`Attachment ${filename} exceeds ${MAX_ATTACHMENT_BYTES} bytes`);
-    }
-    if (!/^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/u.test(attachment.mimeType)) {
-      throw new Error(`Attachment ${filename} has an invalid MIME type`);
-    }
-    const headers = [
-      `Content-Type: ${attachment.mimeType}; name="${filename}"`,
-      "Content-Transfer-Encoding: base64",
-      `Content-Disposition: attachment; filename="${filename}"`,
-    ];
-    if (attachment.contentId) {
-      if (containsAsciiControl(attachment.contentId) || /[<>]/u.test(attachment.contentId)) throw new Error("Attachment content ID is invalid");
-      headers.push(`Content-ID: <${attachment.contentId}>`);
-    }
-    parts.push(`--${mixedBoundary}\r\n${headers.join("\r\n")}\r\n\r\n${wrapBase64(attachment.contentBase64.replace(/\s+/gu, ""))}`);
+  // Images referenced as cid: from the HTML body travel in multipart/related.
+  const inline = html !== null ? attachments.filter((attachment) => attachment.contentId) : [];
+  const regular = attachments.filter((attachment) => !inline.includes(attachment));
+  if (inline.length) {
+    body = multipart("related", [body, ...inline.map((attachment) => attachmentPart(attachment, true))]);
   }
-  parts.push(`--${mixedBoundary}--`);
-  return bodyPart("multipart/mixed", parts.join("\r\n"), mixedBoundary);
+  if (!regular.length) return body;
+  return multipart("mixed", [body, ...regular.map((attachment) => attachmentPart(attachment, false))]);
+}
+
+function messageIdHeader(value: string, label: string): string {
+  if (!/^<[^<>\s]+>$/u.test(value) || containsAsciiControl(value)) throw new Error(`${label} is invalid`);
+  return value;
 }
 
 export function composeRfc822(input: ComposeInput): { raw: Uint8Array; messageId: string } {
@@ -178,20 +236,23 @@ export function composeRfc822(input: ComposeInput): { raw: Uint8Array; messageId
     throw new Error("Subject is invalid or too long");
   }
   const domain = parseMailbox(input.from).address.split("@")[1];
-  const messageId = input.messageId ?? `<${crypto.randomUUID()}@${domain}>`;
-  if (!/^<[^<>]+>$/u.test(messageId) || containsAsciiControl(messageId)) throw new Error("Message-ID is invalid");
+  const messageId = messageIdHeader(input.messageId ?? `<${crypto.randomUUID()}@${domain}>`, "Message-ID");
+  const inReplyTo = input.inReplyTo === undefined ? null : messageIdHeader(input.inReplyTo, "In-Reply-To");
+  const references = (input.references ?? []).slice(-50).map((value) => messageIdHeader(value, "References"));
   const headers = [
     `Date: ${(input.date ?? new Date()).toUTCString()}`,
     `Message-ID: ${messageId}`,
     `From: ${from}`,
-    `To: ${to.join(", ")}`,
-    ...(cc.length ? [`Cc: ${cc.join(", ")}`] : []),
-    ...(replyTo.length ? [`Reply-To: ${replyTo.join(", ")}`] : []),
+    addressHeader("To", to),
+    ...(cc.length ? [addressHeader("Cc", cc)] : []),
+    ...(replyTo.length ? [addressHeader("Reply-To", replyTo)] : []),
+    ...(inReplyTo ? [`In-Reply-To: ${inReplyTo}`] : []),
+    ...(references.length ? [`References: ${references.join("\r\n ")}`] : []),
     `Subject: ${encodeHeader(input.subject)}`,
     "MIME-Version: 1.0",
   ];
   const body = composeBody(input);
-  const rawText = `${headers.join("\r\n")}\r\n\r\n${body}\r\n`;
+  const rawText = `${headers.join("\r\n")}\r\n${body}\r\n`;
   const raw = new TextEncoder().encode(rawText);
   if (raw.byteLength > MAX_COMPOSED_MESSAGE_BYTES) {
     throw new Error(`Composed message exceeds ${MAX_COMPOSED_MESSAGE_BYTES} bytes`);
@@ -270,10 +331,16 @@ function matchAttachmentPart(
     .sort((left, right) => right.score - left.score || left.index - right.index)[0]?.candidate;
 }
 
+export interface ParseOptions {
+  /** Inline base64 bodies for attachments up to MAX_INLINE_ATTACHMENT_BYTES. Defaults to false. */
+  includeAttachmentContent?: boolean;
+}
+
 export async function parseRfc822(
   raw: Uint8Array,
   metadata: MessageMetadata,
   attachmentParts: AttachmentPart[],
+  options: ParseOptions = {},
 ): Promise<ParsedMessage> {
   if (raw.byteLength > MAX_MESSAGE_BYTES) throw new Error(`Message exceeds ${MAX_MESSAGE_BYTES} bytes`);
   const email: Email = await PostalMime.parse(raw, {
@@ -287,7 +354,7 @@ export async function parseRfc822(
     const contentBase64 = contentToBase64(attachment.content);
     const size = (() => {
       try {
-        return decodeBase64(contentBase64).byteLength;
+        return contentBase64 ? decodeBase64(contentBase64).byteLength : 0;
       } catch {
         throw new Error("Parsed attachment did not have valid base64 content");
       }
@@ -295,13 +362,18 @@ export async function parseRfc822(
     if (size > MAX_ATTACHMENT_BYTES) throw new Error("Parsed attachment exceeds the safety limit");
     const part = matchAttachmentPart(attachment, attachmentParts, usedAttachmentParts);
     if (part) usedAttachmentParts.add(part.part);
+    const contentId = attachment.contentId?.replace(/^<|>$/gu, "") || undefined;
+    const include = options.includeAttachmentContent === true && size <= MAX_INLINE_ATTACHMENT_BYTES;
     return {
       part: part?.part ?? null,
       filename: attachment.filename,
       mimeType: attachment.mimeType,
       disposition: attachment.disposition,
-      contentBase64,
+      ...(contentId ? { contentId } : {}),
       size,
+      ...(include
+        ? { contentBase64 }
+        : { contentOmitted: options.includeAttachmentContent ? "too_large" as const : "not_requested" as const }),
     };
   });
   return {
@@ -310,7 +382,55 @@ export async function parseRfc822(
     text: email.text ?? null,
     html: email.html ?? null,
     attachments,
+    bodySource: "full",
   };
+}
+
+function decodeCharset(bytes: Uint8Array, charset: string): string {
+  try {
+    return new TextDecoder(charset.trim().toLowerCase() || "utf-8").decode(bytes);
+  } catch {
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+}
+
+/**
+ * Builds a ParsedMessage for a message too large to download whole, from its
+ * header block and its separately fetched text/plain and text/html parts.
+ * Attachment bodies are never included; get_attachment fetches them by part.
+ */
+export async function parseLargeMessage(
+  header: Uint8Array,
+  metadata: MessageMetadata,
+  bodies: Array<{ mimeType: "text/plain" | "text/html"; charset: string; encoding: string; content: Uint8Array }>,
+): Promise<ParsedMessage> {
+  const headerEmail: Email = await PostalMime.parse(header, { maxHeadersSize: 128 * 1024 });
+  const decode = (mimeType: "text/plain" | "text/html"): string | null => {
+    const body = bodies.find((candidate) => candidate.mimeType === mimeType);
+    return body ? decodeCharset(decodeContentTransfer(body.content, body.encoding), body.charset) : null;
+  };
+  return {
+    metadata,
+    headers: headerEmail.headers.slice(0, 200).map((entry) => ({ key: entry.key, value: entry.value.slice(0, 8192) })),
+    text: decode("text/plain"),
+    html: decode("text/html"),
+    attachments: metadata.attachments.map((attachment) => ({
+      part: attachment.part,
+      filename: attachment.filename,
+      mimeType: attachment.mimeType,
+      disposition: attachment.disposition,
+      ...(attachment.contentId ? { contentId: attachment.contentId } : {}),
+      size: estimatedDecodedSize(attachment),
+      contentOmitted: "not_requested" as const,
+    })),
+    bodySource: "text_parts",
+  };
+}
+
+/** BODYSTRUCTURE reports the encoded size; this estimates the decoded size. */
+export function estimatedDecodedSize(part: Pick<AttachmentPart, "size" | "encoding">): number {
+  if (part.encoding.toLowerCase() !== "base64") return part.size;
+  return Math.floor(part.size * 76 / 78 * 3 / 4);
 }
 
 export function decodeContentTransfer(raw: Uint8Array, encoding: string): Uint8Array {

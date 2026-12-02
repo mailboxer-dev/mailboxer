@@ -5,16 +5,31 @@ import {
   parseImapValues,
   type ImapValue,
 } from "./codec";
+import { decodeEncodedWords, decodeMimeParameters } from "../encoded-words";
 import type { AddressInfo, AttachmentPart, Mailbox, MessageMetadata } from "../types";
+
+/** A text/plain or text/html body leaf found in BODYSTRUCTURE. */
+export interface TextBodyPart {
+  part: string;
+  mimeType: "text/plain" | "text/html";
+  charset: string;
+  encoding: string;
+  size: number;
+}
 
 function stringValue(value: ImapValue | undefined): string | null {
   return asString(value);
 }
 
+function headerText(value: ImapValue | undefined): string | null {
+  const text = asString(value);
+  return text === null ? null : decodeEncodedWords(text);
+}
+
 function parseAddressList(value: ImapValue | undefined): AddressInfo[] {
   return asList(value).flatMap((entry) => {
     const address = asList(entry);
-    const name = stringValue(address[0]) ?? "";
+    const name = headerText(address[0]) ?? "";
     const mailbox = stringValue(address[2]);
     const host = stringValue(address[3]);
     if (!mailbox) return [];
@@ -27,13 +42,13 @@ function parseAddressList(value: ImapValue | undefined): AddressInfo[] {
 
 function parameterMap(value: ImapValue | undefined): Map<string, string> {
   const parameters = asList(value);
-  const result = new Map<string, string>();
+  const entries: Array<[string, string]> = [];
   for (let index = 0; index + 1 < parameters.length; index += 2) {
     const key = stringValue(parameters[index]);
     const parameter = stringValue(parameters[index + 1]);
-    if (key && parameter !== null) result.set(key.toUpperCase(), parameter);
+    if (key && parameter !== null) entries.push([key, parameter]);
   }
-  return result;
+  return decodeMimeParameters(entries);
 }
 
 function dispositionInfo(node: ImapValue[]): { type: string | null; parameters: Map<string, string> } {
@@ -51,6 +66,7 @@ function collectAttachmentParts(
   node: ImapValue,
   part: string,
   output: AttachmentPart[],
+  textParts: TextBodyPart[] = [],
 ): void {
   const list = asList(node);
   if (!list.length) return;
@@ -58,7 +74,7 @@ function collectAttachmentParts(
   if (Array.isArray(list[0])) {
     let child = 0;
     while (child < list.length && Array.isArray(list[child])) {
-      collectAttachmentParts(list[child], part ? `${part}.${child + 1}` : `${child + 1}`, output);
+      collectAttachmentParts(list[child], part ? `${part}.${child + 1}` : `${child + 1}`, output, textParts);
       child += 1;
     }
     return;
@@ -73,27 +89,73 @@ function collectAttachmentParts(
     parameters.get("NAME") ??
     null;
   const mimeType = `${type}/${subtype}`;
-  const isTextWithoutFilename = type === "text" && !filename && !disposition.type;
-  const shouldExpose = !isTextWithoutFilename || Boolean(disposition.type);
-  if (shouldExpose) {
-    const sizeText = stringValue(list[6]);
-    const size = sizeText && /^\d+$/u.test(sizeText) ? Number(sizeText) : 0;
-    const contentId = stringValue(list[3])?.replace(/^<|>$/gu, "");
-    output.push({
-      part: part || "1",
-      filename,
-      mimeType,
-      disposition: disposition.type,
-      encoding: stringValue(list[5])?.toLowerCase() ?? "binary",
-      size,
-      ...(contentId ? { contentId } : {}),
-    });
+  const sizeText = stringValue(list[6]);
+  const size = sizeText && /^\d+$/u.test(sizeText) ? Number(sizeText) : 0;
+  const encoding = stringValue(list[5])?.toLowerCase() ?? "binary";
+  // A text part without a filename is a message body unless it is explicitly
+  // marked as an attachment. Inline text bodies (Content-Disposition: inline,
+  // as sent by Apple Mail) are bodies, not attachments.
+  const isTextBody = type === "text" && !filename && disposition.type !== "attachment";
+  if (isTextBody) {
+    if (subtype === "plain" || subtype === "html") {
+      textParts.push({
+        part: part || "1",
+        mimeType: `text/${subtype}`,
+        charset: parameters.get("CHARSET") ?? "utf-8",
+        encoding,
+        size,
+      });
+    }
+    return;
   }
+  const contentId = stringValue(list[3])?.replace(/^<|>$/gu, "");
+  output.push({
+    part: part || "1",
+    filename,
+    mimeType,
+    disposition: disposition.type,
+    encoding,
+    size,
+    ...(contentId ? { contentId } : {}),
+  });
 }
 
 export function parseAttachmentParts(value: ImapValue | undefined): AttachmentPart[] {
-  const output: AttachmentPart[] = [];
-  if (value) collectAttachmentParts(value, "", output);
+  return parseBodyStructure(value).attachments;
+}
+
+export function parseBodyStructure(value: ImapValue | undefined): { attachments: AttachmentPart[]; textParts: TextBodyPart[] } {
+  const attachments: AttachmentPart[] = [];
+  const textParts: TextBodyPart[] = [];
+  if (value) collectAttachmentParts(value, "", attachments, textParts);
+  return { attachments, textParts };
+}
+
+function quoteLiteral(bytes: Uint8Array): string {
+  const text = new TextDecoder().decode(bytes);
+  return `"${text.replace(/[\\"]/gu, "\\$&")}"`;
+}
+
+/**
+ * Re-inlines IMAP literals ({n} followed by n raw bytes) into the response
+ * text as quoted strings, so a subject, display name, or filename that the
+ * server sent as a literal is parsed in place instead of shifting fields.
+ */
+export function inlineLiterals(lines: string[], literals: Uint8Array[]): string[] {
+  let literalIndex = 0;
+  const output: string[] = [];
+  let pending = "";
+  for (const line of lines) {
+    const marker = line.match(/\{(\d+)\+?\}$/u);
+    if (marker && literalIndex < literals.length) {
+      pending += line.slice(0, -marker[0].length) + quoteLiteral(literals[literalIndex]);
+      literalIndex += 1;
+      continue;
+    }
+    output.push(pending + line);
+    pending = "";
+  }
+  if (pending) output.push(pending);
   return output;
 }
 
@@ -128,7 +190,15 @@ function valueMap(value: ImapValue | undefined): Map<string, ImapValue> {
   return map;
 }
 
-export function parseFetchMetadata(lines: string[]): MessageMetadata | null {
+export function parseFetchMetadata(lines: string[], literals: Uint8Array[] = []): MessageMetadata | null {
+  return parseFetchStructure(lines, literals)?.metadata ?? null;
+}
+
+export function parseFetchStructure(
+  rawLines: string[],
+  literals: Uint8Array[] = [],
+): { metadata: MessageMetadata; textParts: TextBodyPart[] } | null {
+  const lines = inlineLiterals(rawLines, literals);
   const fetchStart = lines.findIndex((line) => /^\*\s+\d+\s+FETCH\s+/iu.test(line));
   if (fetchStart < 0) return null;
   const fetchLine = lines[fetchStart];
@@ -148,12 +218,13 @@ export function parseFetchMetadata(lines: string[]): MessageMetadata | null {
   const sizeText = stringValue(fields.get("RFC822.SIZE"));
   const size = sizeText && /^\d+$/u.test(sizeText) ? Number(sizeText) : 0;
   const envelope = asList(fields.get("ENVELOPE"));
-  return {
+  const structure = parseBodyStructure(fields.get("BODYSTRUCTURE"));
+  const metadata: MessageMetadata = {
     uid: Number(uidText),
     flags,
     size,
     internalDate: stringValue(fields.get("INTERNALDATE")),
-    subject: stringValue(envelope[1]),
+    subject: headerText(envelope[1]),
     from: parseAddressList(envelope[2]),
     sender: parseAddressList(envelope[3]),
     replyTo: parseAddressList(envelope[4]),
@@ -162,8 +233,9 @@ export function parseFetchMetadata(lines: string[]): MessageMetadata | null {
     bcc: parseAddressList(envelope[7]),
     inReplyTo: stringValue(envelope[8]),
     messageId: stringValue(envelope[9]),
-    attachments: parseAttachmentParts(fields.get("BODYSTRUCTURE")),
+    attachments: structure.attachments,
   };
+  return { metadata, textParts: structure.textParts };
 }
 
 export function parseSearchResponse(lines: string[]): number[] {
