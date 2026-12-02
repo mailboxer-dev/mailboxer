@@ -88,6 +88,8 @@ const ROUTE_BUCKETS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^\/health(?:\/|$)/u, "health"],
   [/^\/$/u, "landing"],
   [/^\/agent-setup\//u, "agent-setup"],
+  [/^\/(?:docs|privacy|terms|support)\/?$/u, "pages"],
+  [/^\/(?:robots\.txt|sitemap\.xml|llms\.txt)$/u, "crawl"],
 ];
 
 /** Maps a request path to a fixed route bucket so metrics stay low-cardinality. */

@@ -22,9 +22,12 @@ import {
   renderAuthPage,
   type AccountFormModel,
   type AccountFormStep,
+  type InstanceOperator,
   type LandingPageModel,
 } from "./auth-ui";
 import { getCredentialsEncryptionSecret } from "./config";
+import { documentPageModel, isDocumentSlug, renderDocumentHtml, renderLandingHtml } from "../ui/server";
+import { DOCUMENT_SLUGS, llmsText, robotsText, sitemapXml } from "./site";
 import { MailCredentialError } from "./credentials";
 import { logFailure } from "./diagnostics";
 import { AccountDiscoveryError, discoverAccountSettings } from "./discovery";
@@ -1060,6 +1063,16 @@ async function completeAuthorization(
   return finishAuthorization(draft, { claimAddress: true });
 }
 
+/** Optional operator details shown on the legal and support pages. */
+function instanceOperator(env: OAuthEnv): InstanceOperator {
+  const name = env.OPERATOR_NAME?.trim();
+  const email = env.CONTACT_EMAIL?.trim();
+  return {
+    ...(name ? { name } : {}),
+    ...(email && /^[^\s@<>"]+@[^\s@<>"]+$/u.test(email) ? { email } : {}),
+  };
+}
+
 function isCredentialConfigurationError(error: unknown): boolean {
   return error instanceof Error && (
     error.message.startsWith("Missing Worker secret or variable: MAIL_CREDENTIALS_ENCRYPTION_KEY") ||
@@ -1084,7 +1097,29 @@ export function createCredentialAuthHandler(dependencies: CredentialAuthDependen
         }
         if (url.pathname === "/") {
           if (request.method === "GET" || request.method === "HEAD") {
-            return landingHtmlResponse(request, renderUiPage(landingPageModel(request)));
+            return landingHtmlResponse(request, renderLandingHtml(landingPageModel(request)));
+          }
+          return methodNotAllowed("GET, HEAD");
+        }
+        const documentSlug = url.pathname.replace(/\/$/u, "").slice(1);
+        if (isDocumentSlug(documentSlug)) {
+          if (request.method === "GET" || request.method === "HEAD") {
+            const page = documentPageModel(documentSlug, url.origin, instanceOperator(env));
+            return landingHtmlResponse(request, renderDocumentHtml(page));
+          }
+          return methodNotAllowed("GET, HEAD");
+        }
+        if (url.pathname === "/robots.txt" || url.pathname === "/sitemap.xml" || url.pathname === "/llms.txt") {
+          if (request.method === "GET" || request.method === "HEAD") {
+            if (url.pathname === "/robots.txt") return publicTextResponse(request, robotsText(url.origin), "text/plain; charset=utf-8");
+            if (url.pathname === "/sitemap.xml") return publicTextResponse(request, sitemapXml(url.origin, DOCUMENT_SLUGS), "application/xml; charset=utf-8");
+            return publicTextResponse(request, llmsText(url.origin), "text/markdown; charset=utf-8");
+          }
+          return methodNotAllowed("GET, HEAD");
+        }
+        if (url.pathname === "/.well-known/mcp-registry-auth" && env.MCP_REGISTRY_AUTH?.trim()) {
+          if (request.method === "GET" || request.method === "HEAD") {
+            return publicTextResponse(request, env.MCP_REGISTRY_AUTH.trim(), "text/plain; charset=utf-8");
           }
           return methodNotAllowed("GET, HEAD");
         }

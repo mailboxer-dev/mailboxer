@@ -145,6 +145,7 @@ export function registerDavTools(server: McpServer, env: AppEnv, props: AuthProp
   server.registerTool(
     "list_calendars",
     {
+      title: "List calendars",
       description: "List live CalDAV calendars for one configured account. Use this connection when it supports calendars. Use the returned calendars[].href exactly as calendarHref for calendar item reads and writes; choose a calendar by displayName and supported componentTypes.",
       inputSchema: {},
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -163,6 +164,7 @@ export function registerDavTools(server: McpServer, env: AppEnv, props: AuthProp
   server.registerTool(
     "list_calendar_items",
     {
+      title: "List calendar items",
       description: "List live CalDAV VEVENT and VTODO resources with bounded structured fields and signed stateless cursors. If calendarHref is supplied, use a canonical href returned by list_calendars.",
       inputSchema: {
         calendarHref: calendarCollectionHrefSchema.optional(),
@@ -204,6 +206,7 @@ export function registerDavTools(server: McpServer, env: AppEnv, props: AuthProp
   server.registerTool(
     "get_calendar_item",
     {
+      title: "Get calendar item",
       description: "Fetch one live CalDAV VEVENT or VTODO resource by canonical item href returned by list_calendar_items.",
       inputSchema: { href: calendarItemHrefSchema },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -222,6 +225,7 @@ export function registerDavTools(server: McpServer, env: AppEnv, props: AuthProp
   server.registerTool(
     "create_calendar_item",
     {
+      title: "Create calendar item",
       description: `Create a VEVENT or VTODO in a live CalDAV calendar. First call list_calendars and pass its exact calendars[].href as calendarHref. rawIcalendar is authoritative and carries RFC 5545 properties such as ATTACH; inline BASE64 ticket data counts toward the ${MAX_DAV_REQUEST_BYTES}-byte request limit. The stored resource is read back, and requestedAttachmentPreserved explicitly reports whether the server retained a requested ATTACH property.`,
       inputSchema: {
         calendarHref: calendarCollectionHrefSchema,
@@ -243,6 +247,7 @@ export function registerDavTools(server: McpServer, env: AppEnv, props: AuthProp
   server.registerTool(
     "update_calendar_item",
     {
+      title: "Update calendar item",
       description: `Update a live CalDAV resource with its current ETag; stale writes are rejected. Use the href and ETag returned by get_calendar_item or list_calendar_items. rawIcalendar is authoritative and carries RFC 5545 properties such as ATTACH; inline BASE64 ticket data counts toward the ${MAX_DAV_REQUEST_BYTES}-byte request limit. The stored resource is read back, and requestedAttachmentPreserved explicitly reports whether the server retained a requested ATTACH property.`,
       inputSchema: {
         href: calendarItemHrefSchema,
@@ -266,6 +271,7 @@ export function registerDavTools(server: McpServer, env: AppEnv, props: AuthProp
   server.registerTool(
     "delete_calendar_item",
     {
+      title: "Delete calendar item",
       description: "Delete a live CalDAV resource only with its current ETag and explicit delete confirmation.",
       inputSchema: { href: hrefSchema, etag: etagSchema, confirm: deleteConfirmationSchema },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
@@ -285,6 +291,7 @@ export function registerDavTools(server: McpServer, env: AppEnv, props: AuthProp
   server.registerTool(
     "list_address_books",
     {
+      title: "List address books",
       description: "List live CardDAV address books and supported vCard versions.",
       inputSchema: {},
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -303,6 +310,7 @@ export function registerDavTools(server: McpServer, env: AppEnv, props: AuthProp
   server.registerTool(
     "list_contacts",
     {
+      title: "List contacts",
       description: "List live CardDAV contacts with bounded structured fields and signed stateless cursors.",
       inputSchema: {
         addressBookHref: hrefSchema.optional(),
@@ -338,6 +346,7 @@ export function registerDavTools(server: McpServer, env: AppEnv, props: AuthProp
   server.registerTool(
     "get_contact",
     {
+      title: "Get contact",
       description: "Fetch one live CardDAV contact by canonical href.",
       inputSchema: { href: hrefSchema },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -356,6 +365,7 @@ export function registerDavTools(server: McpServer, env: AppEnv, props: AuthProp
   server.registerTool(
     "create_contact",
     {
+      title: "Create contact",
       description: "Create a live CardDAV contact; an optional raw vCard body is authoritative.",
       inputSchema: {
         addressBookHref: hrefSchema,
@@ -377,6 +387,7 @@ export function registerDavTools(server: McpServer, env: AppEnv, props: AuthProp
   server.registerTool(
     "update_contact",
     {
+      title: "Update contact",
       description: "Update a live CardDAV contact with a required current ETag; stale writes are rejected.",
       inputSchema: {
         href: hrefSchema,
@@ -400,6 +411,7 @@ export function registerDavTools(server: McpServer, env: AppEnv, props: AuthProp
   server.registerTool(
     "delete_contact",
     {
+      title: "Delete contact",
       description: "Delete a live CardDAV contact only with its current ETag and explicit delete confirmation.",
       inputSchema: { href: hrefSchema, etag: etagSchema, confirm: deleteConfirmationSchema },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },

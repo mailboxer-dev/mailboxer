@@ -1,10 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { LandingPageModel } from "../src/auth-ui";
 import { CopyStamp, NumberBox, TubeRoute, TubeRouteVertical } from "@/components/postal";
 import { cn } from "@/lib/utils";
+import { SELF_HOST_URL, SiteFooter, SiteHeader } from "@/site";
 
-const GITHUB_URL = "https://github.com/mailboxer-dev/mailboxer";
-const SELF_HOST_URL = `${GITHUB_URL}#deploy-it-yourself`;
 const AGENT_STORAGE_KEY = "mailboxer.agent";
 
 const agents = [
@@ -45,7 +44,9 @@ function readStoredAgent(): AgentId {
 }
 
 function AgentRouting() {
-  const [selected, setSelectedState] = useState<AgentId>(readStoredAgent);
+  // Start from the default so the server-rendered markup matches, then restore the remembered tab.
+  const [selected, setSelectedState] = useState<AgentId>("chatgpt");
+  useEffect(() => setSelectedState(readStoredAgent()), []);
   const active = agents.find((agent) => agent.id === selected) ?? agents[0];
 
   function setSelected(id: AgentId) {
@@ -115,7 +116,7 @@ function AddressParts({ url }: { url: string }) {
   return <>{scheme}<wbr />{host}<wbr />{path}</>;
 }
 
-function Row({ id, title, children }: { id?: string; title: string; children: React.ReactNode }) {
+export function Row({ id, title, children }: { id?: string; title: string; children: React.ReactNode }) {
   return (
     <section id={id} className="grid scroll-mt-8 gap-5 border-t border-ink/40 py-12 md:grid-cols-[15rem_1fr] md:gap-12 md:py-14">
       <h2 className="text-[1.375rem] leading-tight font-semibold tracking-[-0.015em] text-balance">{title}</h2>
@@ -131,15 +132,7 @@ export function LandingPage({ page }: { page: LandingPageModel }) {
   return (
     <div id="top" className="min-h-screen overflow-x-clip">
       <div className="mx-auto w-full max-w-[66rem] px-4 sm:px-8">
-        <header className="flex items-center justify-between py-6 sm:py-8">
-          <a href="#top" aria-label="mailboxer home" className="rounded-[2px]">
-            <img src="/mailboxer-logo.png" alt="mailboxer" className="h-9 w-auto" />
-          </a>
-          <nav aria-label="Primary" className="flex items-center gap-6 text-[15px] font-medium">
-            <a href="#self-host" className="text-ink-soft underline-offset-4 hover:text-ink hover:underline">Host it yourself</a>
-            <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="text-ink-soft underline-offset-4 hover:text-ink hover:underline">GitHub</a>
-          </nav>
-        </header>
+        <SiteHeader onLanding />
 
         <main>
           <section aria-labelledby="hero-title" className="postal-card mt-2 px-4 pt-8 pb-6 sm:px-6 sm:pt-10">
@@ -208,9 +201,7 @@ export function LandingPage({ page }: { page: LandingPageModel }) {
           </div>
         </main>
 
-        <footer className="border-t border-ink/40 py-8 text-[14px] text-ink-soft">
-          This mailboxer runs at <span className="font-mono text-ink">{host}</span>.
-        </footer>
+        <SiteFooter host={host} />
       </div>
     </div>
   );
