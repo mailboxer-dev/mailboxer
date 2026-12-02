@@ -394,6 +394,22 @@ function draftFromRecord(record: AccountRecord): AccountDraft {
   return { userId: record.userId, baseRevision: record.revision, account: record.account };
 }
 
+/**
+ * One key per saved record, under a prefix derived from its address, so every
+ * record for an address can be listed without reading the others. Unlike the
+ * email index, which names one record, this lists them all, including older
+ * records on other servers.
+ */
+const ADDRESS_RECORDS_PREFIX = "mail:account-address:v1:";
+
+export async function addressRecordsPrefix(address: string, secret: string): Promise<string> {
+  return `${ADDRESS_RECORDS_PREFIX}${await indexDigest(normalizeAddress(address), EMAIL_INDEX_CONTEXT, secret)}:`;
+}
+
+export async function addressRecordKey(address: string, userId: string, secret: string): Promise<string> {
+  return `${await addressRecordsPrefix(address, secret)}${userId}`;
+}
+
 export async function newIndexKey(email: string, secret: string): Promise<string> {
   return `mail:account-email-index:v3:${await indexDigest(normalizeAddress(email), EMAIL_INDEX_CONTEXT, secret)}`;
 }
@@ -453,6 +469,7 @@ export async function commitAccountDraft(env: AppEnv, draft: AccountDraft, optio
   const key = `${ACCOUNT_KEY_PREFIX}${record.userId}`;
   await env.OAUTH_KV.put(key, await encryptRecord(record, key, secret));
   await env.OAUTH_KV.put(index, record.userId);
+  await env.OAUTH_KV.put(await addressRecordKey(record.account.address, record.userId, secret), "1");
   return record;
 }
 

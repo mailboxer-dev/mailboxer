@@ -118,6 +118,42 @@ describe("account deletion", () => {
   });
 });
 
+describe("address index", () => {
+  it("lists records by address without reading the others, and forgets deleted ones", async () => {
+    const kv = new MemoryKv();
+    const testEnv = env(kv);
+    const first = await commitAccountDraft(testEnv, newAccountDraft(account("gina-a", "a")));
+    const second = await commitAccountDraft(testEnv, newAccountDraft(account("gina-b", "b")), { claimAddress: true });
+    await commitAccountDraft(testEnv, newAccountDraft(account("hank")));
+    const listed: string[] = [];
+    const list = kv.list.bind(kv);
+    kv.list = async (options) => {
+      listed.push(options.prefix ?? "");
+      return list(options);
+    };
+
+    expect((await findAccountsByAddress(testEnv, "gina@example.com")).map((record) => record.userId).sort()).toEqual([first.userId, second.userId].sort());
+    expect(listed.every((prefix) => prefix.startsWith("mail:account-address:v1:"))).toBe(true);
+
+    await deleteAccountData(testEnv, grants(kv), second.userId);
+    expect((await findAccountsByAddress(testEnv, "gina@example.com")).map((record) => record.userId)).toEqual([first.userId]);
+  });
+
+  it("indexes records saved before the address index on one full sweep", async () => {
+    const kv = new MemoryKv();
+    const testEnv = env(kv);
+    const older = await commitAccountDraft(testEnv, newAccountDraft(account("ivy-a", "a")));
+    const newer = await commitAccountDraft(testEnv, newAccountDraft(account("ivy-b", "b")), { claimAddress: true });
+    for (const key of [...kv.values.keys()]) if (key.startsWith("mail:account-address:v1:")) kv.values.delete(key);
+    // Before the sweep, only the record the email index names is found.
+    expect((await findAccountsByAddress(testEnv, "ivy@example.com")).map((record) => record.userId)).toEqual([newer.userId]);
+
+    await sweepInactiveAccounts(testEnv, grants(kv));
+    expect(kv.values.get("mail:address-index-backfill:v1")).toBe("done");
+    expect((await findAccountsByAddress(testEnv, "ivy@example.com")).map((record) => record.userId).sort()).toEqual([older.userId, newer.userId].sort());
+  });
+});
+
 describe("inactivity purge", () => {
   it("writes activity at most once a day", async () => {
     const kv = new MemoryKv();
@@ -155,6 +191,6 @@ describe("inactivity purge", () => {
 
     const result = await sweepInactiveAccounts(env(kv), grants(kv));
     expect(result.orphansDeleted).toBe(3);
-    expect([...kv.values.keys()]).toEqual(["client:keep"]);
+    expect([...kv.values.keys()].sort()).toEqual(["client:keep", "mail:address-index-backfill:v1"]);
   });
 });

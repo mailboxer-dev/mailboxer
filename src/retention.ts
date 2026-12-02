@@ -7,7 +7,7 @@
  * grant and token issued for it.
  */
 import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
-import { ACCOUNT_KEY_PREFIX, loadAccountRecord, newIndexKey, normalizeAddress } from "./accounts";
+import { ACCOUNT_KEY_PREFIX, addressRecordKey, addressRecordsPrefix, loadAccountRecord, newIndexKey, normalizeAddress } from "./accounts";
 import { getCredentialsEncryptionSecret } from "./config";
 import { logEvent } from "./telemetry";
 import type { AccountRecord, AppEnv } from "./types";
@@ -16,6 +16,8 @@ export const INACTIVE_ACCOUNT_DAYS = 365;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ACTIVITY_KEY_PREFIX = "mail:account-activity:v1:";
 const SWEEP_CURSOR_KEY = "mail:retention-sweep-cursor:v1";
+/** "running" during the one full pass that indexes records saved before the address index, then "done". */
+const ADDRESS_BACKFILL_KEY = "mail:address-index-backfill:v1";
 /** Keys written by earlier versions that no code reads any more. */
 export const ORPHANED_KEY_PREFIXES = [
   "mail:account-vault:v2:",
@@ -80,30 +82,40 @@ export async function deleteAccountData(env: RetentionEnv, oauth: GrantHelpers, 
   if (knownAddress) {
     const index = await newIndexKey(knownAddress, secret);
     if (await env.OAUTH_KV.get(index) === userId) await env.OAUTH_KV.delete(index);
+    await env.OAUTH_KV.delete(await addressRecordKey(knownAddress, userId, secret));
   }
   await revokeAllGrants(oauth, userId);
   await env.OAUTH_KV.delete(`${ACCOUNT_KEY_PREFIX}${userId}`);
   await env.OAUTH_KV.delete(activityKey(userId));
 }
 
-/** Every saved account record for an address. Scans all records: deletion is rare. */
+/**
+ * Every saved account record for an address, from the address index. Records
+ * saved before that index existed are found through the email index (the
+ * latest one) until the scheduled sweep has indexed them all.
+ */
 export async function findAccountsByAddress(env: RetentionEnv, address: string): Promise<AccountRecord[]> {
+  const secret = getCredentialsEncryptionSecret(env);
   const wanted = normalizeAddress(address);
-  const found: AccountRecord[] = [];
+  const prefix = await addressRecordsPrefix(wanted, secret);
+  const userIds = new Set<string>();
+  const latest = await env.OAUTH_KV.get(await newIndexKey(wanted, secret));
+  if (latest) userIds.add(latest);
   let cursor: string | undefined;
   do {
-    const page = await env.OAUTH_KV.list({ prefix: ACCOUNT_KEY_PREFIX, ...(cursor ? { cursor } : {}) });
-    for (const key of page.keys) {
-      const userId = key.name.slice(ACCOUNT_KEY_PREFIX.length);
-      try {
-        const record = await loadAccountRecord(env as AppEnv, userId);
-        if (record && normalizeAddress(record.account.address) === wanted) found.push(record);
-      } catch {
-        continue;
-      }
-    }
+    const page = await env.OAUTH_KV.list({ prefix, ...(cursor ? { cursor } : {}) });
+    for (const key of page.keys) userIds.add(key.name.slice(prefix.length));
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
+  const found: AccountRecord[] = [];
+  for (const userId of userIds) {
+    try {
+      const record = await loadAccountRecord(env as AppEnv, userId);
+      if (record && normalizeAddress(record.account.address) === wanted) found.push(record);
+    } catch {
+      continue;
+    }
+  }
   return found;
 }
 
@@ -123,10 +135,26 @@ export async function sweepInactiveAccounts(env: RetentionEnv, oauth: GrantHelpe
   const result: SweepResult = { examined: 0, started: 0, deleted: 0, orphansDeleted: 0 };
   const cutoff = now.getTime() - INACTIVE_ACCOUNT_DAYS * DAY_MS;
   const cursor = await env.OAUTH_KV.get(SWEEP_CURSOR_KEY) ?? undefined;
+  // Index existing records by address during one full pass, started from the
+  // beginning so that no record is skipped.
+  let backfill = await env.OAUTH_KV.get(ADDRESS_BACKFILL_KEY);
+  if (!backfill && !cursor) {
+    backfill = "running";
+    await env.OAUTH_KV.put(ADDRESS_BACKFILL_KEY, backfill);
+  }
+  const secret = getCredentialsEncryptionSecret(env);
   const page = await env.OAUTH_KV.list({ prefix: ACCOUNT_KEY_PREFIX, limit: SWEEP_BATCH, ...(cursor ? { cursor } : {}) });
   for (const key of page.keys) {
     const userId = key.name.slice(ACCOUNT_KEY_PREFIX.length);
     result.examined += 1;
+    if (backfill === "running") {
+      try {
+        const record = await loadAccountRecord(env as AppEnv, userId);
+        if (record) await env.OAUTH_KV.put(await addressRecordKey(record.account.address, userId, secret), "1");
+      } catch {
+        // An unreadable record has no address to index; the purge still applies to it.
+      }
+    }
     const lastActive = await env.OAUTH_KV.get(activityKey(userId));
     if (!lastActive) {
       await env.OAUTH_KV.put(activityKey(userId), day(now));
@@ -139,7 +167,10 @@ export async function sweepInactiveAccounts(env: RetentionEnv, oauth: GrantHelpe
       result.deleted += 1;
     }
   }
-  if (page.list_complete) await env.OAUTH_KV.delete(SWEEP_CURSOR_KEY);
+  if (page.list_complete) {
+    await env.OAUTH_KV.delete(SWEEP_CURSOR_KEY);
+    if (backfill === "running") await env.OAUTH_KV.put(ADDRESS_BACKFILL_KEY, "done");
+  }
   else await env.OAUTH_KV.put(SWEEP_CURSOR_KEY, page.cursor);
 
   for (const prefix of ORPHANED_KEY_PREFIXES) {
