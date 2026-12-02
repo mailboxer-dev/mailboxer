@@ -2,11 +2,7 @@ import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   CalendarDays,
-  Check,
-  CircleAlert,
   ContactRound,
-  Info,
-  LockKeyhole,
   Mail,
 } from "lucide-react";
 import type {
@@ -15,15 +11,7 @@ import type {
   UiPageModel,
 } from "../src/auth-ui";
 import { decodeUiPageModel } from "../src/auth-ui";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import {
   Field,
   FieldContent,
@@ -79,107 +67,41 @@ function ApplePasswordHelp({ includeWarning = false }: { includeWarning?: boolea
   );
 }
 
-const STEPS = [
-  { key: "email", label: "Email" },
-  { key: "password", label: "Sign in" },
-  { key: "config", label: "Settings" },
-] as const;
-
-function stepIndex(step: AuthPageModel["step"]): number {
-  if (step === "email") return 0;
-  if (step === "config") return 2;
-  return 1;
-}
-
-function StepIndicator({ step }: { step: AuthPageModel["step"] }) {
-  const current = stepIndex(step);
-  return (
-    <ol aria-label="Setup progress" className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-      {STEPS.map((item, index) => {
-        const done = index < current;
-        const active = index === current;
-        return (
-          <li key={item.key} className="flex items-center gap-2" aria-current={active ? "step" : undefined}>
-            {index > 0 ? <span aria-hidden="true" className={cn("h-px w-5 sm:w-8", done || active ? "bg-primary/60" : "bg-border")} /> : null}
-            <span
-              aria-hidden="true"
-              className={cn(
-                "flex size-5 items-center justify-center rounded-full text-[11px] font-semibold",
-                done && "bg-primary text-primary-foreground",
-                active && "bg-primary text-primary-foreground ring-4 ring-primary/15",
-                !done && !active && "border bg-card text-muted-foreground",
-              )}
-            >
-              {done ? <Check className="size-3" strokeWidth={3} /> : index + 1}
-            </span>
-            <span className={cn(active ? "text-foreground" : undefined, !active && "hidden sm:inline")}>
-              {item.label}
-              {done ? <span className="sr-only"> (done)</span> : null}
-            </span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
 function PageFrame({ page, children }: { page: AuthPageModel; children: React.ReactNode }) {
   const description = page.step === "email"
-    ? "Start with the email address you want to connect."
+    ? "Enter the email address you want to connect."
     : page.step === "password"
-      ? <>Enter the password for <span className="font-medium text-foreground">{page.account.address}</span> to connect this account.</>
-      : <>Finish setting up <span className="font-medium text-foreground">{page.account.address}</span>.</>;
-  const wide = page.step === "config";
+      ? <>Enter the password for <span className="font-medium text-foreground">{page.account.address}</span>.</>
+      : <>Check the settings for <span className="font-medium text-foreground">{page.account.address}</span>.</>;
   return (
-    <div className="relative min-h-screen overflow-hidden">
-      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-gradient-to-b from-[#e6eefb] to-transparent" />
-      <main className={cn("relative mx-auto flex min-h-screen w-full flex-col justify-center px-4 py-8 sm:px-6 sm:py-14", wide ? "max-w-2xl" : "max-w-xl")}>
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-1">
-          <img src="/mailboxer-logo.png" alt="mailboxer" className="h-9 w-auto shrink-0" />
-          <StepIndicator step={page.step} />
-        </header>
-        <Card className="gap-0 py-0 shadow-[0_18px_50px_rgba(16,33,61,0.08)] ring-foreground/[0.08]">
-          <CardHeader className="gap-2 border-b px-6 pt-6 pb-5 sm:px-8 sm:pt-7 [.border-b]:pb-5">
-            {page.clientName ? (
-              <p className="inline-flex w-fit items-center gap-1.5 rounded-full bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-foreground">
-                <LockKeyhole aria-hidden="true" className="size-3" />
-                Requested by {page.clientName}
-              </p>
-            ) : null}
-            <CardTitle className="text-2xl font-semibold tracking-tight sm:text-[1.75rem]">{page.title}</CardTitle>
-            <CardDescription className="text-[15px] leading-relaxed">{description}</CardDescription>
-          </CardHeader>
-          <CardContent className="px-6 py-6 sm:px-8 sm:py-7">
-            {page.message?.kind === "error" ? (
-              <Alert variant="destructive" className="mb-6 border-destructive/25 bg-destructive/[0.04] px-3.5 py-3">
-                <CircleAlert aria-hidden="true" />
-                <AlertTitle>We couldn't continue</AlertTitle>
-                <AlertDescription>{page.message.text}</AlertDescription>
-              </Alert>
-            ) : page.message?.kind === "status" ? (
-              <Alert className="mb-6 border-primary/20 bg-secondary/60 px-3.5 py-3">
-                <Info aria-hidden="true" />
-                <AlertDescription className="text-foreground">{page.message.text}</AlertDescription>
-              </Alert>
-            ) : null}
-            {children}
-          </CardContent>
-        </Card>
-        <p className="mt-5 px-1 text-center text-xs leading-relaxed text-balance text-muted-foreground">
-          <LockKeyhole aria-hidden="true" className="mr-1.5 inline size-3.5 -translate-y-px" />
-          <span>Your sign-in details are encrypted. Your email, calendars, and contacts are read only when you ask for them.</span>
-        </p>
-      </main>
-    </div>
+    <main className={cn("mx-auto w-full px-5 py-10 sm:py-20", page.step === "config" ? "max-w-lg" : "max-w-sm")}>
+      <img src="/mailboxer-logo.png" alt="mailboxer" className="h-8 w-auto" />
+      <div className="mt-10">
+        {page.clientName ? <p className="text-sm text-muted-foreground">{page.clientName} wants to use your mailbox</p> : null}
+        <h1 className="mt-1 text-2xl font-semibold tracking-[-0.02em]">{page.title}</h1>
+        <p className="mt-2 text-[15px] leading-6 text-muted-foreground">{description}</p>
+      </div>
+      {page.message ? (
+        <div
+          role={page.message.kind === "error" ? "alert" : "status"}
+          className={cn(
+            "mt-6 rounded-md border px-3.5 py-3 text-sm leading-6",
+            page.message.kind === "error" ? "border-destructive/30 bg-destructive/5 text-destructive" : "bg-muted text-foreground",
+          )}
+        >
+          {page.message.text}
+        </div>
+      ) : null}
+      <div className="mt-8">{children}</div>
+      <p className="mt-10 text-xs leading-5 text-muted-foreground">
+        Your password is encrypted. Mail, calendars, and contacts are read only when your agent asks.
+      </p>
+    </main>
   );
 }
 
 function FormActions({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="mt-7 flex flex-col-reverse gap-2 border-t pt-5 sm:flex-row sm:items-center sm:justify-between">
-      {children}
-    </div>
-  );
+  return <div className="mt-8 flex flex-col gap-2">{children}</div>;
 }
 
 function ServiceSwitch({
@@ -197,9 +119,9 @@ function ServiceSwitch({
 }) {
   const id = `service-${name}`;
   return (
-    <Field orientation="horizontal" className="items-center px-4 py-3.5 transition-colors hover:bg-muted/50">
+    <Field orientation="horizontal" className="items-center px-3.5 py-3">
       {checked ? <Hidden name={name} value="1" /> : null}
-      <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-primary"><Icon className="size-4" /></span>
+      <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
       <FieldLabel htmlFor={id} className="flex-1">{title}</FieldLabel>
       <Switch id={id} checked={checked} onCheckedChange={onChange} aria-label={title} />
     </Field>
@@ -272,8 +194,8 @@ function AccountForm({ page }: { page: Extract<AuthPageModel, { kind: "account-f
               </Field>
             </FieldGroup>
             <FormActions>
-              <Button type="submit" name="decision" value="deny" variant="ghost">Cancel</Button>
-              <Button type="submit" name="action" value="lookup" size="lg" className="sm:min-w-36">Continue</Button>
+              <Button type="submit" name="action" value="lookup" size="lg" className="w-full">Continue</Button>
+              <Button type="submit" name="decision" value="deny" variant="ghost" className="w-full text-muted-foreground">Cancel</Button>
             </FormActions>
           </>
         ) : page.step === "password" ? (
@@ -286,16 +208,16 @@ function AccountForm({ page }: { page: Extract<AuthPageModel, { kind: "account-f
                 <FieldDescription>
                   {isCustom ? "Use the password for this email account." : <ApplePasswordHelp />}
                 </FieldDescription>
-                <p className="text-sm text-muted-foreground">
-                  Changed your password?{" "}
-                  <Button type="submit" name="action" value="new_password" variant="link" formNoValidate className="h-auto p-0 align-baseline font-medium">Use a new password</Button>
-                </p>
               </Field>
             </FieldGroup>
             <FormActions>
-              <Button type="submit" name="action" value="restart" variant="ghost" formNoValidate>Use a different email</Button>
-              <Button type="submit" name="action" value="unlock" size="lg" className="sm:min-w-36">Connect account</Button>
+              <Button type="submit" name="action" value="unlock" size="lg" className="w-full">Connect account</Button>
+              <Button type="submit" name="action" value="restart" variant="ghost" formNoValidate className="w-full text-muted-foreground">Use a different email</Button>
             </FormActions>
+            <p className="mt-4 text-center text-sm text-muted-foreground">
+              Changed your password?{" "}
+              <Button type="submit" name="action" value="new_password" variant="link" formNoValidate className="h-auto p-0 align-baseline font-medium">Use a new password</Button>
+            </p>
           </>
         ) : page.step === "new-password" ? (
           <>
@@ -322,8 +244,8 @@ function AccountForm({ page }: { page: Extract<AuthPageModel, { kind: "account-f
               </Field>
             </FieldGroup>
             <FormActions>
-              <Button type="submit" name="action" value="restart" variant="ghost" formNoValidate>Use a different email</Button>
-              <Button type="submit" name="action" value="discover" size="lg" className="sm:min-w-36">Continue</Button>
+              <Button type="submit" name="action" value="discover" size="lg" className="w-full">Continue</Button>
+              <Button type="submit" name="action" value="restart" variant="ghost" formNoValidate className="w-full text-muted-foreground">Use a different email</Button>
             </FormActions>
           </>
         ) : (
@@ -332,9 +254,9 @@ function AccountForm({ page }: { page: Extract<AuthPageModel, { kind: "account-f
             <Hidden name="preset" value={page.account.preset} />
             <Hidden name="address" value={page.account.address} />
 
-            <FieldGroup className="gap-7">
+            <FieldGroup className="gap-10">
               <FieldSet>
-                <FieldLegend className="mb-1 text-xs font-semibold data-[variant=legend]:text-xs tracking-wider text-muted-foreground uppercase">Account</FieldLegend>
+                <FieldLegend className="mb-3 text-[15px] font-semibold data-[variant=legend]:text-[15px]">Account</FieldLegend>
                 <FieldGroup>
                   <Field>
                     <FieldLabel htmlFor="label">Account name</FieldLabel>
@@ -408,7 +330,7 @@ function AccountForm({ page }: { page: Extract<AuthPageModel, { kind: "account-f
 
               {isCustom ? (
                 <FieldSet>
-                  <FieldLegend className="mb-1 text-xs font-semibold data-[variant=legend]:text-xs tracking-wider text-muted-foreground uppercase">Outgoing mail</FieldLegend>
+                  <FieldLegend className="mb-3 text-[15px] font-semibold data-[variant=legend]:text-[15px]">Outgoing mail</FieldLegend>
                   <FieldGroup>
                     <div className="grid gap-4 sm:grid-cols-[1fr_7rem]">
                       <Field>
@@ -421,7 +343,7 @@ function AccountForm({ page }: { page: Extract<AuthPageModel, { kind: "account-f
                       </Field>
                     </div>
                     <SecuritySelect name="smtp_tls_mode" value={smtpTls} onChange={setSmtpTls} direction="outgoing" />
-                    <Field orientation="horizontal" className="rounded-lg border p-3">
+                    <Field orientation="horizontal" className="rounded-md border p-3.5">
                       {sameSmtp ? <Hidden name="same_smtp_credentials" value="1" /> : null}
                       <FieldContent>
                         <FieldLabel htmlFor="same-smtp">Use the same sign-in details</FieldLabel>
@@ -461,9 +383,9 @@ function AccountForm({ page }: { page: Extract<AuthPageModel, { kind: "account-f
               ) : null}
 
               <FieldSet>
-                <FieldLegend className="mb-1 text-xs font-semibold data-[variant=legend]:text-xs tracking-wider text-muted-foreground uppercase">What to connect</FieldLegend>
+                <FieldLegend className="mb-3 text-[15px] font-semibold data-[variant=legend]:text-[15px]">What to connect</FieldLegend>
                 <Hidden name="service_options_present" value="1" />
-                <div className="overflow-hidden rounded-lg border bg-card">
+                <div className="overflow-hidden rounded-md border">
                   <ServiceSwitch name="enable_mail" title="Mail" checked={mail} onChange={setMail} icon={Mail} />
                   <Separator />
                   <ServiceSwitch name="enable_calendar" title="Calendar" checked={calendar} onChange={setCalendar} icon={CalendarDays} />
@@ -474,7 +396,7 @@ function AccountForm({ page }: { page: Extract<AuthPageModel, { kind: "account-f
 
               {isCustom && (calendar || contacts) ? (
                 <FieldSet>
-                  <FieldLegend className="mb-1 text-xs font-semibold data-[variant=legend]:text-xs tracking-wider text-muted-foreground uppercase">Calendar and contacts</FieldLegend>
+                  <FieldLegend className="mb-3 text-[15px] font-semibold data-[variant=legend]:text-[15px]">Calendar and contacts</FieldLegend>
                   <FieldGroup>
                     <Field>
                       <FieldLabel htmlFor="dav_user">Calendar and contacts sign-in name</FieldLabel>
@@ -524,10 +446,10 @@ function AccountForm({ page }: { page: Extract<AuthPageModel, { kind: "account-f
             </FieldGroup>
 
             <FormActions>
-              <Button type="submit" name="action" value="restart" variant="ghost" formNoValidate>Use a different email</Button>
-              <Button type="submit" name="action" value="verify" size="lg" className="sm:min-w-36">
+              <Button type="submit" name="action" value="verify" size="lg" className="w-full">
                 Connect account
               </Button>
+              <Button type="submit" name="action" value="restart" variant="ghost" formNoValidate className="w-full text-muted-foreground">Use a different email</Button>
             </FormActions>
           </>
         )}
