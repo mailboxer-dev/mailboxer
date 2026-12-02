@@ -199,7 +199,7 @@ describe("public onboarding routes", () => {
       kind: "landing",
       origin: "https://self-host.example:8443",
       mcpUrl: "https://self-host.example:8443/mcp",
-      agentSetupUrl: "https://self-host.example:8443/agent-setup/prompt.md",
+      agentSetupUrl: "https://self-host.example:8443/llms.txt",
     });
 
     const head = await authFetchFor()(new Request("https://self-host.example:8443/", { method: "HEAD" }), oauthEnv(), context);
@@ -233,7 +233,7 @@ describe("public onboarding routes", () => {
     expect(head.headers.get("Content-Security-Policy")).toBe(get.headers.get("Content-Security-Policy"));
   });
 
-  it("serves an llms.txt index that points agents at this instance", async () => {
+  it("serves one llms.txt document, also at the legacy setup prompt address", async () => {
     const authFetch = authFetchFor();
     const get = await authFetch(new Request("https://hosted.example/llms.txt"), oauthEnv(), context);
     const body = await get.text();
@@ -242,10 +242,14 @@ describe("public onboarding routes", () => {
     expect(get.headers.get("Content-Security-Policy")).toContain("default-src 'none'");
     expect(body.startsWith("# Mailboxer\n\n> ")).toBe(true);
     expect(body).toContain("`https://hosted.example/mcp`");
-    expect(body).toContain("(https://hosted.example/agent-setup/prompt.md)");
+    expect(body).toContain("codex mcp add mailboxer --url https://hosted.example/mcp");
+    expect(body).toContain("## Connect this agent");
     expect(body).toContain("https://hosted.example/.well-known/oauth-protected-resource/mcp");
     expect(body).toContain("`send_email`");
-    expect(body).toContain("Never ask the user for a mailbox or app-specific password");
+    expect(body).toContain("Do not ask the user for a mailbox password");
+
+    const legacy = await authFetch(new Request("https://hosted.example/agent-setup/prompt.md"), oauthEnv(), context);
+    expect(await legacy.text()).toBe(body);
 
     const head = await authFetch(new Request("https://hosted.example/llms.txt", { method: "HEAD" }), oauthEnv(), context);
     expect(head.status).toBe(200);
