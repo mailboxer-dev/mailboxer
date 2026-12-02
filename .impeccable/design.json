@@ -1,0 +1,372 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T01:23:31+00:00",
+  "title": "Design System: mailboxer",
+  "extensions": {
+    "colorMeta": {
+      "card-stock": {
+        "role": "neutral",
+        "displayName": "Petit Bleu Stock",
+        "canonical": "oklch(88.6% 0.033 248)",
+        "tonalRamp": [
+          "#040c14",
+          "#1a2632",
+          "#344453",
+          "#536374",
+          "#738596",
+          "#96a7b9",
+          "#bccbdb",
+          "#e3f0fd"
+        ]
+      },
+      "card-light": {
+        "role": "neutral",
+        "displayName": "Printed Face",
+        "canonical": "oklch(92.9% 0.022 250)",
+        "tonalRamp": [
+          "#070c11",
+          "#1f262e",
+          "#3a434d",
+          "#58626e",
+          "#79848f",
+          "#9ba6b2",
+          "#c1cad5",
+          "#e7eff8"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Navy Printing Ink",
+        "canonical": "oklch(29.7% 0.100 260)",
+        "tonalRamp": [
+          "#000827",
+          "#0a234c",
+          "#214075",
+          "#3e619a",
+          "#5e83be",
+          "#81a6e2",
+          "#aacbff",
+          "#d4f0ff"
+        ]
+      },
+      "ink-soft": {
+        "role": "neutral",
+        "displayName": "Faded Ink",
+        "canonical": "oklch(43.0% 0.083 259)",
+        "tonalRamp": [
+          "#000922",
+          "#0f2446",
+          "#26426c",
+          "#446290",
+          "#6483b4",
+          "#86a7d8",
+          "#afcbf6",
+          "#d8f0ff"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Light Rule",
+        "canonical": "oklch(68.5% 0.066 256)",
+        "tonalRamp": [
+          "#010b1d",
+          "#12253f",
+          "#2a4364",
+          "#486387",
+          "#6884aa",
+          "#8ba7ce",
+          "#b2cbed",
+          "#dbf1ff"
+        ]
+      },
+      "stamp": {
+        "role": "primary",
+        "displayName": "Cancellation Violet",
+        "canonical": "oklch(41.5% 0.172 290)",
+        "tonalRamp": [
+          "#100037",
+          "#290563",
+          "#462492",
+          "#6348ba",
+          "#836be0",
+          "#a590ff",
+          "#c8b9ff",
+          "#ede2ff"
+        ]
+      },
+      "stamp-ink": {
+        "role": "primary",
+        "displayName": "Stamp Paper",
+        "canonical": "oklch(96.3% 0.020 298)",
+        "tonalRamp": [
+          "#0c0a10",
+          "#26232c",
+          "#43404b",
+          "#625f6c",
+          "#84808d",
+          "#a6a3b0",
+          "#cac7d3",
+          "#efedf7"
+        ]
+      },
+      "strip": {
+        "role": "neutral",
+        "displayName": "Telegram Strip",
+        "canonical": "oklch(96.4% 0.012 92)",
+        "tonalRamp": [
+          "#0c0b07",
+          "#272520",
+          "#44423b",
+          "#646159",
+          "#85827a",
+          "#a8a59d",
+          "#cbc9c2",
+          "#f0eee8"
+        ]
+      },
+      "correction": {
+        "role": "error",
+        "displayName": "Correction Red",
+        "canonical": "oklch(45.0% 0.163 27)",
+        "tonalRamp": [
+          "#2b0000",
+          "#550000",
+          "#820006",
+          "#ab2c29",
+          "#d2524a",
+          "#f9786d",
+          "#ffa599",
+          "#ffd2c7"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Landing card heading only."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Wizard and notice page titles (2rem mobile, 2.375rem from sm)."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Left-column row headings on the landing page."
+      },
+      "lede": {
+        "displayName": "Lede",
+        "purpose": "Paragraph under the display heading, faded ink."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Running copy, steps, lists; about 40rem measure."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Field labels and small printed captions."
+      },
+      "caption": {
+        "displayName": "Caption",
+        "purpose": "Hints, step trail, footer."
+      },
+      "stamp-label": {
+        "displayName": "Stamp Label",
+        "purpose": "Uppercase heavy label on stamps only."
+      },
+      "typed": {
+        "displayName": "Typed",
+        "purpose": "Text the person types or copies: field values, prompts, hosts."
+      },
+      "typed-address": {
+        "displayName": "Typed Address",
+        "purpose": "The instance /mcp address on the landing card."
+      }
+    },
+    "shadows": [
+      {
+        "name": "card-lift",
+        "value": "0 1px 0 rgba(10,42,94,0.08), 0 18px 40px -24px rgba(10,42,94,0.45)",
+        "purpose": "The single postal card per screen."
+      },
+      {
+        "name": "tape-pasted",
+        "value": "0 1px 1px rgba(10,42,94,0.18)",
+        "purpose": "Cream telegram strip glued to the card."
+      },
+      {
+        "name": "stamp-ring",
+        "value": "inset 0 0 0 2px var(--stamp), inset 0 0 0 3.5px var(--stamp-ink)",
+        "purpose": "Double-ruled impression inside the primary stamp."
+      }
+    ],
+    "motion": [
+      {
+        "name": "stamp-press",
+        "value": "transform 160ms cubic-bezier(0.16, 1, 0.3, 1); rotate(-2.5deg) scale(0.97)",
+        "purpose": "Stamp pressed or pending."
+      },
+      {
+        "name": "stamp-land",
+        "value": "360ms cubic-bezier(0.2, 0.9, 0.3, 1); scale 1.6 to 1, rotate -9deg to -4deg",
+        "purpose": "New stamp label (Copied, Checking) lands like a postmark."
+      },
+      {
+        "name": "capsule-run",
+        "value": "1.8s cubic-bezier(0.6, 0, 0.2, 1) 0.5s delay, once",
+        "purpose": "Violet capsule travels the tube diagram on load; hidden under reduced motion."
+      },
+      {
+        "name": "check-tick",
+        "value": "transform 140ms ease-out",
+        "purpose": "Checkbox tick scales in."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "all durations 0.01ms",
+        "purpose": "prefers-reduced-motion collapses every transition and animation."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Stamp",
+      "kind": "button",
+      "refersTo": "stamp-primary",
+      "description": "The one violet action per screen; presses and lands its new label like a postmark.",
+      "html": "<button class=\"ds-stamp\">Copy address</button>",
+      "css": ".ds-stamp{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:0 24px;background:var(--stamp,#4f2fa0);color:var(--stamp-ink,#f4f0ff);font-family:'Schibsted Grotesk',ui-sans-serif,system-ui,sans-serif;font-weight:800;font-size:17px;text-transform:uppercase;letter-spacing:.06em;border:0;border-radius:3px;box-shadow:inset 0 0 0 2px var(--stamp,#4f2fa0),inset 0 0 0 3.5px var(--stamp-ink,#f4f0ff);cursor:pointer;transition:transform 160ms cubic-bezier(.16,1,.3,1),background-color 160ms ease-out}.ds-stamp:hover{background:color-mix(in oklab,var(--stamp,#4f2fa0) 88%,black)}.ds-stamp:active{transform:rotate(-2.5deg) scale(.97)}.ds-stamp:focus-visible{outline:2px solid var(--stamp,#4f2fa0);outline-offset:3px}"
+    },
+    {
+      "name": "Outline Stamp",
+      "kind": "button",
+      "refersTo": "stamp-outline",
+      "description": "Secondary copy action in navy ink with a triple ring.",
+      "html": "<button class=\"ds-stamp-outline\">Copy prompt</button>",
+      "css": ".ds-stamp-outline{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 20px;background:transparent;color:var(--ink,#0a2a5e);font-family:'Schibsted Grotesk',ui-sans-serif,system-ui,sans-serif;font-weight:800;font-size:15px;text-transform:uppercase;letter-spacing:.06em;border:0;border-radius:3px;box-shadow:inset 0 0 0 1.5px var(--ink,#0a2a5e),inset 0 0 0 3.5px var(--card-light,#dde9f6),inset 0 0 0 4.5px var(--ink,#0a2a5e);cursor:pointer;transition:transform 160ms cubic-bezier(.16,1,.3,1),background-color 160ms ease-out}.ds-stamp-outline:hover{background:color-mix(in oklab,var(--ink,#0a2a5e) 7%,transparent)}.ds-stamp-outline:active{transform:rotate(-2.5deg) scale(.97)}.ds-stamp-outline:focus-visible{outline:2px solid var(--stamp,#4f2fa0);outline-offset:3px}"
+    },
+    {
+      "name": "Typed Field",
+      "kind": "input",
+      "refersTo": "typed-field",
+      "description": "Typewriter entry on a ruled navy line; violet underline and faint wash on focus.",
+      "html": "<label class=\"ds-label\" for=\"ds-email\">Email address</label><input id=\"ds-email\" class=\"ds-typed-field\" placeholder=\"you@icloud.com\">",
+      "css": ".ds-label{display:block;font-family:'Schibsted Grotesk',ui-sans-serif,system-ui,sans-serif;font-size:15px;font-weight:600;color:var(--ink,#0a2a5e)}.ds-typed-field{width:100%;height:44px;margin-top:4px;border:0;border-bottom:1.5px solid var(--ink,#0a2a5e);background:transparent;padding:0 2px;font-family:'Courier Prime','Courier New',ui-monospace,monospace;font-size:17px;color:var(--ink,#0a2a5e);border-radius:0;caret-color:var(--stamp,#4f2fa0)}.ds-typed-field::placeholder{color:var(--ink-soft,#33507d);opacity:1}.ds-typed-field:focus-visible{outline:none;border-bottom-color:var(--stamp,#4f2fa0);box-shadow:0 1.5px 0 var(--stamp,#4f2fa0);background:color-mix(in oklab,var(--stamp,#4f2fa0) 6%,transparent)}.ds-typed-field[aria-invalid=true]{border-bottom-color:var(--correction,#9c1c1c)}"
+    },
+    {
+      "name": "Postal Card",
+      "kind": "card",
+      "refersTo": "postal-card",
+      "description": "The one lifted sheet per screen: perforated top edge and printed double frame.",
+      "html": "<section class=\"ds-postal-card\"><div class=\"ds-print-frame\"><h2 class=\"ds-headline\">Welcome back</h2><p class=\"ds-body\">Enter the password for <span class=\"ds-typed\">jane@icloud.com</span>.</p></div></section>",
+      "css": ".ds-postal-card{position:relative;background:var(--card-light,#dde9f6);border:1px solid var(--rule,#7f9cc3);box-shadow:0 1px 0 rgba(10,42,94,.08),0 18px 40px -24px rgba(10,42,94,.45);padding:28px 16px 16px;color:var(--ink,#0a2a5e)}.ds-postal-card::before{content:'';position:absolute;inset:-1px -1px auto -1px;height:14px;background:radial-gradient(circle at 9px 0,var(--card-stock,#c9dcef) 6px,transparent 6.5px) 0 0/18px 14px repeat-x}.ds-print-frame{border:1px solid var(--ink,#0a2a5e);outline:1px solid var(--ink,#0a2a5e);outline-offset:3px;padding:28px 24px}.ds-headline{margin:0;font-family:'Schibsted Grotesk',ui-sans-serif,system-ui,sans-serif;font-size:2rem;font-weight:700;line-height:1.1;letter-spacing:-.025em}.ds-body{font-family:'Schibsted Grotesk',ui-sans-serif,system-ui,sans-serif;font-size:17px;line-height:28px;color:var(--ink-soft,#33507d)}.ds-typed{font-family:'Courier Prime','Courier New',ui-monospace,monospace;font-weight:700;color:var(--ink,#0a2a5e)}"
+    },
+    {
+      "name": "Telegram Tape",
+      "kind": "custom",
+      "refersTo": "tape",
+      "description": "Cream pasted strip that carries typed or copyable text only.",
+      "html": "<ul class=\"ds-tape-list\"><li class=\"ds-tape\">What needs my reply today?</li><li class=\"ds-tape ds-tape-alt\">Find the flight confirmation from last week.</li></ul>",
+      "css": ".ds-tape-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;align-items:flex-start;gap:12px}.ds-tape{background:var(--strip,#f6f3ea);box-shadow:0 1px 1px rgba(10,42,94,.18);padding:8px 16px;font-family:'Courier Prime','Courier New',ui-monospace,monospace;font-size:16px;line-height:24px;color:var(--ink,#0a2a5e);transform:rotate(.4deg)}.ds-tape-alt{transform:rotate(-.6deg);margin-left:24px}"
+    },
+    {
+      "name": "Number Box Step Trail",
+      "kind": "nav",
+      "refersTo": "number-box",
+      "description": "Printed numbered boxes for real sequences only: done, current, pending.",
+      "html": "<ol class=\"ds-steps\"><li><span class=\"ds-nbox ds-nbox-done\">1</span>Email</li><li class=\"ds-current\"><span class=\"ds-nbox\">2</span>Password</li><li class=\"ds-pending\"><span class=\"ds-nbox\">3</span>Settings</li></ol>",
+      "css": ".ds-steps{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px 16px;font-family:'Schibsted Grotesk',ui-sans-serif,system-ui,sans-serif;font-size:14px;color:var(--ink-soft,#33507d)}.ds-steps li{display:flex;align-items:center;gap:8px}.ds-current{font-weight:600;color:var(--ink,#0a2a5e)}.ds-nbox{display:inline-grid;place-content:center;width:24px;height:24px;border:1px solid var(--ink,#0a2a5e);font-family:'Courier Prime','Courier New',ui-monospace,monospace;font-size:13px;font-weight:700;line-height:1;color:var(--ink,#0a2a5e)}.ds-nbox-done{background:var(--ink,#0a2a5e);color:var(--card-light,#dde9f6)}.ds-pending .ds-nbox{border-color:var(--rule,#7f9cc3);color:var(--ink-soft,#33507d)}"
+    },
+    {
+      "name": "Printed Checkbox",
+      "kind": "input",
+      "refersTo": "printed-check",
+      "description": "Square printed box with a navy tick that scales in.",
+      "html": "<label class=\"ds-check-row\"><input type=\"checkbox\" class=\"ds-check\" checked><span>Mail</span></label>",
+      "css": ".ds-check-row{display:flex;align-items:center;gap:12px;padding:10px 0;font-family:'Schibsted Grotesk',ui-sans-serif,system-ui,sans-serif;font-size:16px;font-weight:600;color:var(--ink,#0a2a5e);cursor:pointer}.ds-check{appearance:none;margin:0;width:20px;height:20px;border:1.5px solid var(--ink,#0a2a5e);background:var(--card-light,#dde9f6);display:grid;place-content:center;cursor:pointer}.ds-check::after{content:'';width:12px;height:12px;background:var(--ink,#0a2a5e);clip-path:polygon(14% 52%,0 66%,38% 100%,100% 22%,86% 8%,38% 72%);transform:scale(0);transition:transform 140ms ease-out}.ds-check:checked::after{transform:scale(1)}.ds-check:focus-visible{outline:2px solid var(--stamp,#4f2fa0);outline-offset:3px}"
+    },
+    {
+      "name": "Error Notice",
+      "kind": "custom",
+      "refersTo": "notice-error",
+      "description": "Correction-red ruled notice above the form; no fill.",
+      "html": "<div class=\"ds-notice\" role=\"alert\">That password did not work. Check it and try again.</div>",
+      "css": ".ds-notice{border:1.5px solid var(--correction,#9c1c1c);color:var(--correction,#9c1c1c);padding:12px 16px;font-family:'Schibsted Grotesk',ui-sans-serif,system-ui,sans-serif;font-size:15px;line-height:24px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Petit Bleu",
+    "overview": "Every surface is a Paris pneumatic letter-card: blue card stock as the whole ground, a lighter printed face with a perforated top edge, a navy double frame, and form text printed in navy ink. What the person types or copies arrives as typewriter text, either on a ruled entry line or on a pasted cream telegram strip. The one action on each screen is a violet cancellation stamp. The system is a printed form, not a web app skin: flat paper, hairline rules, square corners, and a single coloured mark that says \"do this\".\n\nDensity is calm and form-like. Sections are separated by printed rules rather than boxes; content sits on a left-label, right-content grid like the fields of a postal form. The tube-network line diagram is the one illustration, drawn in the same navy ink as the rules, with a violet capsule that runs once.\n\nMotion is mechanical and brief: the stamp presses (rotates and shrinks a little) and its new label lands like a postmark; the capsule runs the tube once on load. All of it collapses under reduced motion.",
+    "keyCharacteristics": [
+      "Blue stock is the full field, never an accent.",
+      "Navy ink carries all text, rules, controls, numbered boxes and the tube diagram.",
+      "Violet appears once per screen, on the primary stamp, plus transient focus, caret and selection.",
+      "Two voices of type: printed form (Schibsted Grotesk) and typed text (Courier Prime).",
+      "Square paper geometry; the only rounding is the stamp's 3px corner."
+    ],
+    "rules": [
+      {
+        "name": "The One Stamp Rule",
+        "body": "Violet is reserved for the single primary action on a screen, plus transient focus, caret and selection. Secondary actions and controls (outline stamps, text actions, tabs, checkboxes, step boxes) are navy ink.",
+        "section": "colors"
+      },
+      {
+        "name": "The Full Field Rule",
+        "body": "The blue stock is the ground of every page. Do not introduce white or cream page backgrounds; cream exists only as a strip of tape.",
+        "section": "colors"
+      },
+      {
+        "name": "The Typed Text Rule",
+        "body": "Courier Prime is only for text the person types or copies: addresses, prompts, field values, hosts. Printed form text, including stamp labels, headings and labels, is Schibsted Grotesk.",
+        "section": "typography"
+      },
+      {
+        "name": "The Stamp Label Rule",
+        "body": "Stamp labels are Schibsted Grotesk, uppercase, tracked +0.06em, heavy (800). No other text in the system is uppercase.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Sheet Rule",
+        "body": "A screen has at most one lifted card. Rows, notices and groups inside or below it are flat and divided by rules, not by more cards.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Real Sequence Rule",
+        "body": "Numbered boxes appear only where order is real (setup steps, sign-in steps). Never number unordered lists, features or sections.",
+        "section": "components"
+      },
+      {
+        "name": "The Strip Holds Typing Rule",
+        "body": "The cream strip carries typed or copyable text only. The client consent notice is the single sanctioned exception.",
+        "section": "components"
+      }
+    ],
+    "dos": [
+      "**Do** keep the blue stock as the full page ground on every screen.",
+      "**Do** give each screen exactly one violet stamp for its primary action, and make every other control navy ink.",
+      "**Do** set anything the person types or copies (addresses, prompts, field values, hosts) in Courier Prime, and everything printed in Schibsted Grotesk.",
+      "**Do** use ruled-line fields with a navy underline that turns violet on focus.",
+      "**Do** separate sections and groups with printed ink rules (solid between rows, dashed inside a card).",
+      "**Do** self-host every font and asset; the CSP allows only the site's own origin.",
+      "**Do** honour reduced motion: the stamp press, postmark landing and capsule run all collapse."
+    ],
+    "donts": [
+      "**Don't** use violet for secondary actions, links, tabs, checkboxes, step boxes or decoration.",
+      "**Don't** set stamp labels, headings or form labels in Courier Prime.",
+      "**Don't** put printed form copy on the cream strip; it holds typed text (the client consent notice is the only exception).",
+      "**Don't** number things that are not a real sequence.",
+      "**Don't** stack cards or add a second lifted card to a screen.",
+      "**Don't** round corners beyond the stamp's 3px.",
+      "**Don't** introduce white or cream page backgrounds or a second accent colour."
+    ]
+  }
+}
