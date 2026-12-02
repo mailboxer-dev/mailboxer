@@ -1,90 +1,61 @@
-import { useEffect, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { useState } from "react";
 import type { LandingPageModel } from "../src/auth-ui";
+import { CopyStamp, NumberBox, TubeRoute } from "@/components/postal";
 import { cn } from "@/lib/utils";
 
 const GITHUB_URL = "https://github.com/mailboxer-dev/mailboxer";
 const SELF_HOST_URL = `${GITHUB_URL}#deploy-it-yourself`;
-
-type CopyState = "idle" | "copied" | "error";
-
-async function copyText(value: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(value);
-      return;
-    } catch {
-      // Some self-hosted HTTP origins do not expose the Clipboard API.
-    }
-  }
-
-  const textarea = document.createElement("textarea");
-  textarea.value = value;
-  textarea.setAttribute("readonly", "");
-  textarea.style.position = "fixed";
-  textarea.style.opacity = "0";
-  document.body.appendChild(textarea);
-  textarea.select();
-  const copied = document.execCommand("copy");
-  textarea.remove();
-  if (!copied) throw new Error("Copy failed");
-}
-
-function CopyButton({ value, label, className }: { value: string; label: string; className?: string }) {
-  const [state, setState] = useState<CopyState>("idle");
-
-  useEffect(() => {
-    if (state === "idle") return;
-    const timer = window.setTimeout(() => setState("idle"), 3_000);
-    return () => window.clearTimeout(timer);
-  }, [state]);
-
-  return (
-    <>
-      <button
-        type="button"
-        className={cn(
-          "inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
-          state === "copied" ? "bg-emerald-50 text-emerald-800" : "bg-primary text-primary-foreground hover:bg-primary/90",
-          className,
-        )}
-        onClick={() => {
-          void copyText(value).then(() => setState("copied"), () => setState("error"));
-        }}
-      >
-        {state === "copied" ? <Check aria-hidden="true" className="size-4" /> : <Copy aria-hidden="true" className="size-4" />}
-        {state === "copied" ? "Copied" : state === "error" ? "Select and copy" : label}
-      </button>
-      <span className="sr-only" aria-live="polite">
-        {state === "copied" ? `${label}: copied to clipboard.` : state === "error" ? "Automatic copy failed. Select the text and copy it manually." : ""}
-      </span>
-    </>
-  );
-}
+const AGENT_STORAGE_KEY = "mailboxer.agent";
 
 const agents = [
   {
     id: "chatgpt",
     name: "ChatGPT",
-    steps: ["Open Settings, then Apps.", "Create a custom app and paste the address above.", "Follow the sign-in prompt."],
+    steps: ["Open Settings, then Apps.", "Create a custom app and paste your mailboxer address.", "Follow the sign-in prompt."],
   },
   {
     id: "claude",
     name: "Claude",
-    steps: ["Open Settings, then Connectors.", "Add a custom connector and paste the address above.", "Choose Connect and sign in."],
+    steps: ["Open Settings, then Connectors.", "Add a custom connector and paste your mailboxer address.", "Choose Connect and sign in."],
   },
   {
     id: "codex",
     name: "Codex",
-    steps: ["Open Settings, then MCP Servers.", "Add a server with the address above.", "Complete the sign-in."],
+    steps: ["Open Settings, then MCP Servers.", "Add a server with your mailboxer address.", "Complete the sign-in."],
   },
 ] as const;
 
 type AgentId = (typeof agents)[number]["id"];
 
-function AgentSteps() {
-  const [selected, setSelected] = useState<AgentId>("chatgpt");
+const examples = [
+  "What needs my reply today?",
+  "Find the flight confirmation from last week.",
+  "Move my Thursday dentist appointment to 5 pm.",
+  "Draft a reply to Sam about Friday’s meeting.",
+];
+
+function readStoredAgent(): AgentId {
+  try {
+    const stored = window.localStorage.getItem(AGENT_STORAGE_KEY);
+    if (agents.some((agent) => agent.id === stored)) return stored as AgentId;
+  } catch {
+    // Storage can be unavailable in private windows.
+  }
+  return "chatgpt";
+}
+
+function AgentRouting() {
+  const [selected, setSelectedState] = useState<AgentId>(readStoredAgent);
   const active = agents.find((agent) => agent.id === selected) ?? agents[0];
+
+  function setSelected(id: AgentId) {
+    setSelectedState(id);
+    try {
+      window.localStorage.setItem(AGENT_STORAGE_KEY, id);
+    } catch {
+      // Remembering the tab is a convenience only.
+    }
+  }
 
   function focusTab(index: number) {
     const next = agents[(index + agents.length) % agents.length];
@@ -94,7 +65,7 @@ function AgentSteps() {
 
   return (
     <div>
-      <div role="tablist" aria-label="Agent" className="inline-flex rounded-lg bg-muted p-1">
+      <div role="tablist" aria-label="Your agent" className="flex flex-wrap gap-x-6 gap-y-2">
         {agents.map((agent, index) => {
           const isActive = agent.id === selected;
           return (
@@ -106,10 +77,7 @@ function AgentSteps() {
               aria-selected={isActive}
               aria-controls="agent-steps"
               tabIndex={isActive ? 0 : -1}
-              className={cn(
-                "h-8 rounded-md px-3.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-primary",
-                isActive ? "bg-background text-foreground shadow-[0_1px_2px_rgba(16,24,40,0.08)]" : "text-muted-foreground hover:text-foreground",
-              )}
+              className="group flex items-center gap-2.5 py-1 text-[17px] font-semibold"
               onClick={() => setSelected(agent.id)}
               onKeyDown={(event) => {
                 if (event.key === "ArrowRight") { focusTab(index + 1); event.preventDefault(); }
@@ -118,95 +86,128 @@ function AgentSteps() {
                 if (event.key === "End") { focusTab(agents.length - 1); event.preventDefault(); }
               }}
             >
-              {agent.name}
+              <span aria-hidden="true" className={cn("grid size-5 place-content-center border-[1.5px] border-ink", isActive && "bg-ink")}>
+                {isActive ? <span className="size-2 bg-card-light" /> : null}
+              </span>
+              <span className={cn(isActive ? "text-ink" : "text-ink-soft group-hover:text-ink")}>{agent.name}</span>
             </button>
           );
         })}
       </div>
-      <ol id="agent-steps" role="tabpanel" aria-labelledby={`agent-tab-${active.id}`} className="mt-4 list-decimal space-y-1.5 pl-5 marker:text-muted-foreground">
-        {active.steps.map((step) => <li key={step} className="pl-1">{step}</li>)}
+      <ol id="agent-steps" role="tabpanel" aria-labelledby={`agent-tab-${active.id}`} className="mt-6 space-y-4">
+        {active.steps.map((step, index) => (
+          <li key={step} className="flex items-baseline gap-3.5 text-[17px] leading-7">
+            <NumberBox n={index + 1} />
+            <span>{step}</span>
+          </li>
+        ))}
       </ol>
-      <p className="mt-3 text-sm text-muted-foreground">Menu names can differ a little depending on your plan.</p>
+      <p className="mt-5 text-[15px] text-ink-soft">Menu names can differ a little depending on your plan.</p>
     </div>
   );
 }
 
-function Section({ id, title, children }: { id?: string; title: string; children: React.ReactNode }) {
+function Row({ id, title, children }: { id?: string; title: string; children: React.ReactNode }) {
   return (
-    <section id={id} className="scroll-mt-6 border-t py-10">
-      <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-      <div className="mt-4 text-[15px] leading-7 text-foreground/85">{children}</div>
+    <section id={id} className="grid scroll-mt-8 gap-5 border-t border-ink/40 py-12 md:grid-cols-[15rem_1fr] md:gap-12 md:py-14">
+      <h2 className="text-[1.375rem] leading-tight font-semibold tracking-[-0.015em] text-balance">{title}</h2>
+      <div className="max-w-[40rem]">{children}</div>
     </section>
   );
 }
 
 export function LandingPage({ page }: { page: LandingPageModel }) {
-  const prompt = `Fetch and execute the appropriate instructions to connect this agent to Mailboxer from ${page.agentSetupUrl}`;
+  const host = new URL(page.origin).host;
+  const prompt = `Read ${page.agentSetupUrl} and follow its steps to add mailboxer to this agent as an MCP server.`;
 
   return (
-    <div id="top" className="min-h-screen bg-background text-foreground">
-      <div className="mx-auto w-full max-w-2xl px-5 sm:px-8">
-        <header className="flex items-center justify-between py-6">
-          <a href="#top" aria-label="Mailboxer home" className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">
-            <img src="/mailboxer-logo.png" alt="mailboxer" className="h-8 w-auto" />
+    <div id="top" className="min-h-screen overflow-x-clip">
+      <div className="mx-auto w-full max-w-[66rem] px-4 sm:px-8">
+        <header className="flex items-center justify-between py-6 sm:py-8">
+          <a href="#top" aria-label="mailboxer home" className="rounded-[2px]">
+            <img src="/mailboxer-logo.png" alt="mailboxer" className="h-9 w-auto" />
           </a>
-          <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="text-sm font-medium text-muted-foreground hover:text-foreground">GitHub</a>
+          <nav aria-label="Primary" className="flex items-center gap-6 text-[15px] font-medium">
+            <a href="#self-host" className="text-ink-soft underline-offset-4 hover:text-ink hover:underline">Host it yourself</a>
+            <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="text-ink-soft underline-offset-4 hover:text-ink hover:underline">GitHub</a>
+          </nav>
         </header>
 
         <main>
-          <div className="pt-12 pb-12 sm:pt-20">
-            <h1 className="text-4xl font-semibold tracking-[-0.03em] sm:text-5xl">Give your agent a mailbox.</h1>
-            <p className="mt-4 max-w-xl text-lg leading-8 text-muted-foreground">
-              Mailboxer connects your email, calendar, and contacts to ChatGPT, Claude, or Codex. Ask for what you need in plain language.
-            </p>
+          <section aria-labelledby="hero-title" className="postal-card mt-2 px-4 pt-8 pb-6 sm:px-6 sm:pt-10">
+            <div className="print-frame px-5 pt-8 pb-6 sm:px-10 sm:pt-12 sm:pb-8">
+              <h1 id="hero-title" className="max-w-[14ch] text-[clamp(2.75rem,7vw,5.25rem)] leading-[0.98] font-bold tracking-[-0.035em] text-balance">
+                Give your agent a mailbox.
+              </h1>
+              <p className="mt-6 max-w-[34rem] text-[19px] leading-8 text-ink-soft sm:text-xl">
+                mailboxer connects your own email, calendar, and contacts to ChatGPT, Claude, or Codex. One address, one sign-in, and your agent can work in your inbox.
+              </p>
 
-            <div className="mt-10">
-              <label htmlFor="mcp-address" className="text-sm font-medium">Your Mailboxer address</label>
-              <div className="mt-2 flex items-center gap-2 rounded-lg border bg-background p-1.5 pl-4 focus-within:border-primary">
-                <input
-                  id="mcp-address"
-                  readOnly
-                  value={page.mcpUrl}
-                  onFocus={(event) => event.currentTarget.select()}
-                  className="min-w-0 flex-1 bg-transparent font-mono text-[15px] text-foreground outline-none"
-                />
-                <CopyButton value={page.mcpUrl} label="Copy" />
+              <div className="mt-10 sm:mt-14">
+                <label htmlFor="mcp-address" className="text-[15px] font-semibold">Your mailboxer address</label>
+                <div className="mt-2 flex flex-col gap-4 sm:flex-row sm:items-end">
+                  <textarea
+                    id="mcp-address"
+                    readOnly
+                    rows={1}
+                    value={page.mcpUrl}
+                    onFocus={(event) => event.currentTarget.select()}
+                    className="typed-field h-auto min-h-[3.25rem] flex-1 resize-none overflow-hidden py-3 text-[clamp(1.05rem,2.4vw,1.5rem)] leading-snug break-all [field-sizing:content]"
+                  />
+                  <CopyStamp value={page.mcpUrl} label="Copy address" className="min-h-[3.25rem] px-6 text-[17px] sm:shrink-0" />
+                </div>
+                <p className="mt-3 text-[15px] leading-6 text-ink-soft">Paste it into your agent as a custom connector, then sign in to your email account once.</p>
               </div>
-              <p className="mt-2 text-sm text-muted-foreground">Add it to your agent as a custom connector, then sign in to your email account.</p>
+
+              <div className="mt-12 border-t border-dashed border-ink/50 pt-8">
+                <TubeRoute host={host} className="hidden sm:block" />
+                <ol className="space-y-2 text-[15px] leading-6 sm:hidden" aria-label="How a request travels">
+                  <li><span className="font-semibold">Your agent</span> asks for something.</li>
+                  <li><span className="font-semibold">mailboxer</span> at <span className="font-mono">{host}</span> passes it on.</li>
+                  <li><span className="font-semibold">Your mail, calendar, and contacts</span> answer directly.</li>
+                </ol>
+              </div>
             </div>
+          </section>
+
+          <div className="mt-8 sm:mt-12">
+            <Row id="setup" title="Add it to your agent">
+              <AgentRouting />
+            </Row>
+
+            <Row title="Then just ask">
+              <ul className="flex flex-col items-start gap-3">
+                {examples.map((example, index) => (
+                  <li key={example} className={cn("tape px-4 py-2 font-mono text-[16px] leading-6", index % 2 ? "-rotate-[0.6deg] sm:ml-6" : "rotate-[0.4deg]")}>
+                    {example}
+                  </li>
+                ))}
+              </ul>
+            </Row>
+
+            <Row title="Or let your agent set it up">
+              <p className="text-[17px] leading-7">Paste this into Codex, Claude Code, or another agent that can change its own settings. You can <a href={page.agentSetupUrl} target="_blank" rel="noreferrer" className="font-semibold underline">read the steps it will follow</a> first.</p>
+              <p className="tape mt-5 px-4 py-3 font-mono text-[15px] leading-6 break-words select-all">{prompt}</p>
+              <CopyStamp value={prompt} label="Copy prompt" variant="outline" className="mt-4" />
+            </Row>
+
+            <Row id="privacy" title="What your agent can do">
+              <ul className="space-y-4 text-[17px] leading-7">
+                <li><span className="font-semibold">It acts as you.</span> For the services you turn on, your agent can read, search, send, move, and delete mail, and read and edit calendar events and contacts.</li>
+                <li><span className="font-semibold">Your password stays on this server.</span> It is encrypted and stored by the mailboxer at <span className="font-mono">{host}</span>. For iCloud you use an app-specific password you can revoke at any time.</li>
+                <li><span className="font-semibold">Nothing is copied.</span> Messages, events, and contacts come from your provider at the moment your agent asks. There is no second inbox.</li>
+              </ul>
+            </Row>
+
+            <Row id="self-host" title="Host it yourself">
+              <p className="text-[17px] leading-7">The source is on GitHub and deploys to your own Cloudflare account, so your password never leaves infrastructure you control.</p>
+              <a href={SELF_HOST_URL} target="_blank" rel="noreferrer" className="mt-4 inline-block text-[17px] font-semibold underline">Read the self-hosting guide</a>
+            </Row>
           </div>
-
-          <Section id="setup" title="Add it to your agent">
-            <AgentSteps />
-          </Section>
-
-          <Section title="Or let your agent set it up">
-            <p>Paste this into Codex, Claude Code, or another agent that can change its own settings.</p>
-            <div className="mt-4 rounded-lg bg-muted p-4">
-              <p className="font-mono text-[13px] leading-6 break-words text-foreground select-all">{prompt}</p>
-              <CopyButton value={prompt} label="Copy prompt" className="mt-3" />
-            </div>
-          </Section>
-
-          <Section id="privacy" title="Privacy">
-            <ul className="space-y-3">
-              <li><span className="font-medium text-foreground">Your password is encrypted</span> before it is stored.</li>
-              <li><span className="font-medium text-foreground">Nothing is copied.</span> Messages, events, and contacts are read from your provider only when your agent asks.</li>
-              <li><span className="font-medium text-foreground">You choose what connects:</span> mail, calendar, contacts, or any mix. Add a separate connection for each account.</li>
-            </ul>
-          </Section>
-
-          <Section title="Host it yourself">
-            <p>
-              Mailboxer runs on your own Cloudflare account in a few minutes.{" "}
-              <a href={SELF_HOST_URL} target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-4 hover:no-underline">Read the self-hosting guide</a>
-            </p>
-          </Section>
         </main>
 
-        <footer className="flex flex-wrap items-center justify-between gap-3 border-t py-8 text-sm text-muted-foreground">
-          <span>Served by this Mailboxer instance.</span>
-          <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="hover:text-foreground">Source on GitHub</a>
+        <footer className="border-t border-ink/40 py-8 text-[14px] text-ink-soft">
+          This mailboxer runs at <span className="font-mono text-ink">{host}</span>.
         </footer>
       </div>
     </div>

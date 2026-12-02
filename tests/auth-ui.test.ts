@@ -41,7 +41,7 @@ describe("shared UI page models", () => {
 
     expect(encoded).toBeTruthy();
     expect(decodeUiPageModel(encoded ?? "")).toEqual(page);
-    expect(html).toContain("<title>Mailboxer — connect your agent</title>");
+    expect(html).toContain("<title>mailboxer: give your agent a mailbox</title>");
     expect(html).toContain("<meta name=\"description\" content=\"Give your agent a mailbox.");
     expect(html).toContain("This onboarding page requires JavaScript.");
     expect(html).toContain("/auth.js");
