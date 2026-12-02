@@ -28,6 +28,12 @@ import { getCredentialsEncryptionSecret } from "./config";
 import { MailCredentialError } from "./credentials";
 import { logFailure } from "./diagnostics";
 import { AccountDiscoveryError, discoverAccountSettings } from "./discovery";
+import {
+  allowSignInAttempt,
+  clearAccountFailures,
+  isAccountLocked,
+  recordAccountFailure,
+} from "./rate-limit";
 import type { DiscoveredAccountSettings } from "./discovery/types";
 import {
   RESOURCE_SCOPES,
@@ -43,6 +49,8 @@ const STATE_COOKIE_NAME = "mcp_oauth_state";
 const OPENAI_APPS_CHALLENGE = "wsetZFtnQmQTZWCkDGGthIkRpBFDj9yOks1V3O2yPO8";
 const AUTH_SCOPES = [...RESOURCE_SCOPES, "offline_access"] as const;
 const STATE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/u;
+const THROTTLED_ACTIONS = new Set(["lookup", "unlock", "discover", "verify"]);
+const ACCOUNT_LOCKED_MESSAGE = "Too many failed attempts for this account. Wait 15 minutes, then try again.";
 interface StoredAuthState {
   request: AuthRequest;
   clientName: string;
@@ -470,6 +478,24 @@ function accountFormModel(
   };
 }
 
+/**
+ * Where the authorization code will be sent. The page shows it next to the
+ * client name so a person can spot a link that would hand their mailbox to an
+ * app they did not start from: client names are self-declared at registration.
+ */
+export function redirectDestination(redirectUri: string): string {
+  try {
+    const url = new URL(redirectUri);
+    return url.origin === "null" ? url.protocol.replace(/:$/u, "") : url.host;
+  } catch {
+    return "an unknown app";
+  }
+}
+
+function clientIdentity(stored: StoredAuthState): { clientName: string; redirectHost: string } {
+  return { clientName: stored.clientName, redirectHost: redirectDestination(stored.request.redirectUri) };
+}
+
 function renderStartPage(
   state: string,
   stored: StoredAuthState,
@@ -482,7 +508,7 @@ function renderStartPage(
     version: 1,
     kind: "account-form",
     title: step === "email" ? "Connect your email" : "Set up your account",
-    clientName: stored.clientName,
+    ...clientIdentity(stored),
     state,
     target: "start",
     step,
@@ -506,7 +532,7 @@ function renderPasswordPage(
     version: 1,
     kind: "account-form",
     title: "Welcome back",
-    clientName: stored.clientName,
+    ...clientIdentity(stored),
     state,
     target: "start",
     step: "password",
@@ -532,7 +558,7 @@ function renderNewAccountPasswordPage(
     version: 1,
     kind: "account-form",
     title: "Connect your account",
-    clientName: stored.clientName,
+    ...clientIdentity(stored),
     state,
     target: "start",
     step: "new-password",
@@ -773,6 +799,10 @@ async function completeAuthorization(
     return jsonError("Expired authorization state", 400);
   }
   const callbackFormAction = formActionSource(stored.request.redirectUri);
+  const requestedAction = form.get("action") ?? "verify";
+  if (form.get("decision") !== "deny" && THROTTLED_ACTIONS.has(requestedAction) && !await allowSignInAttempt(env, request)) {
+    return jsonError("Too many sign-in attempts. Wait a minute, then try again.", 429);
+  }
 
   if (form.get("decision") === "deny") {
     await deleteWizardState(env, stateToken);
@@ -785,9 +815,9 @@ async function completeAuthorization(
 
   const selectedScopes = automaticallyGrantedScopes(stored);
   const grantedResourceScopes = resourceScopes(selectedScopes);
-  const action = form.get("action") ?? "verify";
-  async function finishAuthorization(draft: AccountDraft): Promise<Response> {
-    const committed = await commitAccountDraft(env, draft);
+  const action = requestedAction;
+  async function finishAuthorization(draft: AccountDraft, options: { claimAddress?: boolean } = {}): Promise<Response> {
+    const committed = await commitAccountDraft(env, draft, options);
     try {
       const result = await env.OAUTH_PROVIDER.completeAuthorization({
         request: stored!.request, userId: committed.userId, metadata: { clientName: stored!.clientName },
@@ -863,14 +893,22 @@ async function completeAuthorization(
     if (!draft) return jsonError("Expired authorization state", 400);
     const account = draft.account;
     if (!account) throw new AccountError("The saved account could not be opened");
+    if (await isAccountLocked(env, account.address)) {
+      return htmlResponse(
+        renderPasswordPage(stateToken, stateWithSelection, account, ACCOUNT_LOCKED_MESSAGE),
+        callbackFormAction,
+        429,
+        await stateCookieFor(request, stateToken, secret),
+      );
+    }
     try {
       const password = z.string().min(1).max(256).parse(form.get("account_password") ?? "");
       if (!await storedAccountPasswordMatches(account, password)) {
         throw new AccountError("The saved account password did not match");
       }
-      return finishAuthorization(draft);
     } catch (error) {
       if (!isVerificationError(error)) throw error;
+      await recordAccountFailure(env, account.address);
       const attempts = stored.attempts + 1;
       if (attempts >= MAX_AUTH_ATTEMPTS) {
         await deleteWizardState(env, stateToken);
@@ -887,6 +925,8 @@ async function completeAuthorization(
         await stateCookieFor(request, stateToken, secret),
       );
     }
+    await clearAccountFailures(env, account.address);
+    return finishAuthorization(draft);
   }
 
   if (action === "discover") {
@@ -924,11 +964,21 @@ async function completeAuthorization(
 
   if (action !== "verify" && action !== "discover") return jsonError("Unknown authorization action", 400);
   const submission = accountSubmissionFromForm(form);
+  const submittedAddress = submission.address.trim().toLowerCase();
+  if (await isAccountLocked(env, submittedAddress)) {
+    return htmlResponse(
+      renderStartPage(stateToken, stateWithSelection, ACCOUNT_LOCKED_MESSAGE, form, "config"),
+      callbackFormAction,
+      429,
+      await stateCookieFor(request, stateToken, secret),
+    );
+  }
   let verifiedAccount: StoredMailAccount;
   try {
     verifiedAccount = await dependencies.verifyAccountSubmission(env, submission, {});
   } catch (error) {
     if (!isVerificationError(error)) throw error;
+    await recordAccountFailure(env, submittedAddress);
     const attempts = stored.attempts + 1;
     if (attempts >= MAX_AUTH_ATTEMPTS) {
       await deleteWizardState(env, stateToken);
@@ -946,9 +996,12 @@ async function completeAuthorization(
     );
   }
 
+  await clearAccountFailures(env, verifiedAccount.address);
   const existing = await findAccountDraft(env, verifiedAccount);
   const draft = existing ? { ...existing, account: { ...verifiedAccount, accountId: existing.account.accountId } } : newAccountDraft(verifiedAccount);
-  return finishAuthorization(draft);
+  // Live verification just succeeded, so this sign-in may take over the
+  // address index from a record that points at another server.
+  return finishAuthorization(draft, { claimAddress: true });
 }
 
 function isCredentialConfigurationError(error: unknown): boolean {

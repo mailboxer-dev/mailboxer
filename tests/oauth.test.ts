@@ -1,7 +1,8 @@
 import type { AuthRequest, CompleteAuthorizationOptions, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { describe, expect, it, vi } from "vitest";
 import { AccountError, commitAccountDraft, newAccountDraft, type AccountSubmission } from "../src/accounts";
-import { createCredentialAuthHandler, type CredentialAuthDependencies } from "../src/auth";
+import { createCredentialAuthHandler, redirectDestination, type CredentialAuthDependencies } from "../src/auth";
+import { MAX_ACCOUNT_FAILURES } from "../src/rate-limit";
 import { decodeAuthPageModel, decodeUiPageModel, type AuthPageModel } from "../src/auth-ui";
 import { MailCredentialError } from "../src/credentials";
 import type { DiscoveredAccountSettings } from "../src/discovery/types";
@@ -588,5 +589,84 @@ describe("single-account OAuth authorization", () => {
     const response = await authFetchFor()(new Request("https://mcp.example/authorize"), oauthEnv({ encryptionKey: "short" }), context);
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: "Mail credential storage is not configured" });
+  });
+});
+
+describe("authorization hardening", () => {
+  it("shows the client name and the host that receives the authorization code", async () => {
+    const response = await authFetchFor()(new Request("https://mcp.example/authorize"), oauthEnv(), context);
+    const model = await pageModel(response);
+    expect(model.clientName).toBe("Test <client>");
+    expect(model.redirectHost).toBe("127.0.0.1:6274");
+    expect(redirectDestination("https://evil.example/cb?x=1")).toBe("evil.example");
+    expect(redirectDestination("cursor://anysphere.cursor-mcp/oauth")).toBe("cursor");
+  });
+
+  it("locks a saved account after repeated wrong passwords across authorization states", async () => {
+    const kv = new MemoryKv();
+    const environment = oauthEnv({ kv });
+    const vault = await commitAccountDraft(environment, newAccountDraft(account()));
+    const authFetch = authFetchFor({ verifyAccountSubmission: vi.fn(async () => account()) });
+    let failures = 0;
+    while (failures < MAX_ACCOUNT_FAILURES) {
+      const { state, cookie } = stateAndCookie(await authFetch(new Request("https://mcp.example/authorize"), environment, context));
+      await authFetch(lookupForm(state, cookie), environment, context);
+      for (let attempt = 0; attempt < 4 && failures < MAX_ACCOUNT_FAILURES; attempt += 1, failures += 1) {
+        const response = await authFetch(unlockForm(state, cookie, vault.account.accountId, `guess-${failures}`), environment, context);
+        expect(response.status).toBe(401);
+      }
+    }
+    const { state, cookie } = stateAndCookie(await authFetch(new Request("https://mcp.example/authorize"), environment, context));
+    await authFetch(lookupForm(state, cookie), environment, context);
+    const locked = await authFetch(unlockForm(state, cookie, vault.account.accountId), environment, context);
+    expect(locked.status).toBe(429);
+    expect((await pageModel(locked)).message?.text).toContain("Too many failed attempts");
+  });
+
+  it("clears the failure counter after a successful unlock", async () => {
+    const kv = new MemoryKv();
+    const environment = oauthEnv({ kv });
+    const vault = await commitAccountDraft(environment, newAccountDraft(account()));
+    const authFetch = authFetchFor();
+    const { state, cookie } = stateAndCookie(await authFetch(new Request("https://mcp.example/authorize"), environment, context));
+    await authFetch(lookupForm(state, cookie), environment, context);
+    await authFetch(unlockForm(state, cookie, vault.account.accountId, "wrong"), environment, context);
+    expect([...kv.values.keys()].some((key) => key.startsWith("mail:auth-failures:v1:"))).toBe(true);
+    const response = await authFetch(unlockForm(state, cookie, vault.account.accountId), environment, context);
+    expect(response.status).toBe(302);
+    expect([...kv.values.keys()].some((key) => key.startsWith("mail:auth-failures:v1:"))).toBe(false);
+  });
+
+  it("rejects sign-in attempts once the client IP limiter is exhausted", async () => {
+    const environment = oauthEnv();
+    environment.AUTH_RATE_LIMITER = { limit: vi.fn(async () => ({ success: false })) };
+    const authFetch = authFetchFor();
+    const { state, cookie } = stateAndCookie(await authFetch(new Request("https://mcp.example/authorize"), environment, context));
+    const response = await authFetch(lookupForm(state, cookie), environment, context);
+    expect(response.status).toBe(429);
+    const denied = await authFetch(post(state, cookie, { decision: "deny" }), environment, context);
+    expect(denied.status).toBe(302);
+  });
+
+  it("does not let an account on another server squat the owner's address", async () => {
+    const kv = new MemoryKv();
+    const environment = oauthEnv({ kv });
+    const squatter = { ...account(), preset: "custom" as const, config: { ...account().config, imapHost: "imap.attacker.example", password: "attacker" } };
+    const squatted = await commitAccountDraft(environment, newAccountDraft(squatter));
+    const complete = vi.fn(async (_options: CompleteAuthorizationOptions) => ({ redirectTo: "http://127.0.0.1:6274/oauth/callback?code=owner" }));
+    environment.OAUTH_PROVIDER.completeAuthorization = complete;
+    const authFetch = authFetchFor({ verifyAccountSubmission: vi.fn(async () => account()) });
+    const { state, cookie } = stateAndCookie(await authFetch(new Request("https://mcp.example/authorize"), environment, context));
+    await authFetch(lookupForm(state, cookie), environment, context);
+    const response = await authFetch(initialAccountForm(state, cookie), environment, context);
+    expect(response.status).toBe(302);
+    const ownerUserId = complete.mock.calls[0][0].props.userId as string;
+    expect(ownerUserId).not.toBe(squatted.userId);
+
+    const next = stateAndCookie(await authFetch(new Request("https://mcp.example/authorize"), environment, context));
+    await authFetch(lookupForm(next.state, next.cookie), environment, context);
+    const unlocked = await authFetch(unlockForm(next.state, next.cookie, "ignored"), environment, context);
+    expect(unlocked.status).toBe(302);
+    expect(complete.mock.calls[1][0].props.userId).toBe(ownerUserId);
   });
 });

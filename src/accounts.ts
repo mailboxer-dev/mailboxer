@@ -474,15 +474,30 @@ export async function findAccountDraftByEmail(env: AppEnv, email: string): Promi
   return account ? newAccountDraft(account) : null;
 }
 
+/**
+ * Find the saved record that a freshly verified account should update.
+ *
+ * A saved record is reused only when it points at the same server and login.
+ * Anyone can verify an address against a server they control, so a record for
+ * the same address on another server must never block the real owner: the
+ * caller creates a separate record instead and claims the address index.
+ */
 export async function findAccountDraft(env: AppEnv, account: StoredMailAccount): Promise<AccountDraft | null> {
   const draft = await findAccountDraftByEmail(env, account.address);
-  if (draft && canonicalLocator(draft.account) !== canonicalLocator(account)) {
-    throw new AccountError("This email address is already configured with another server");
-  }
+  if (draft && canonicalLocator(draft.account) !== canonicalLocator(account)) return null;
   return draft;
 }
 
-export async function commitAccountDraft(env: AppEnv, draft: AccountDraft): Promise<AccountRecord> {
+export interface CommitAccountOptions {
+  /**
+   * Let a new record take over the address index from another record. Use only
+   * after live verification against the account's servers: the index is a
+   * sign-in hint, and existing grants stay bound to their own record.
+   */
+  claimAddress?: boolean;
+}
+
+export async function commitAccountDraft(env: AppEnv, draft: AccountDraft, options: CommitAccountOptions = {}): Promise<AccountRecord> {
   const parsed = draftSchema.parse(draft);
   const existing = await loadAccountRecord(env, parsed.userId);
   if (parsed.baseRevision === null ? existing !== null : existing?.revision !== parsed.baseRevision) {
@@ -491,7 +506,9 @@ export async function commitAccountDraft(env: AppEnv, draft: AccountDraft): Prom
   const secret = getCredentialsEncryptionSecret(env);
   const index = await newIndexKey(parsed.account.address, secret);
   const owner = await env.OAUTH_KV.get(index);
-  if (owner && owner !== parsed.userId) throw new AccountError("This account is already configured; reconnect it");
+  if (owner && owner !== parsed.userId && !(options.claimAddress && parsed.baseRevision === null)) {
+    throw new AccountError("This account is already configured; reconnect it");
+  }
   const record = recordSchema.parse({
     version: 3,
     userId: parsed.userId,
