@@ -3,8 +3,9 @@ import { z } from "zod";
 import { resolveAccount } from "./accounts";
 import { MessageTooLargeError, withImapConfig, type ImapClient } from "./imap/client";
 import type { MailboxStatus } from "./imap/parsers";
-import { parseRfc822, decodeContentTransfer, encodeBase64 } from "./mime";
+import { parseRfc822, parseLargeMessage, decodeContentTransfer, encodeBase64, estimatedDecodedSize, type ComposeAttachment } from "./mime";
 import { SmtpClient } from "./smtp/client";
+import { fetchRemoteAttachment } from "./remote-attachment";
 import { registerDavTools } from "./dav-server";
 import { MAILBOX_URI_TEMPLATE, mailboxUri, parseMailboxUri } from "./mail-events";
 import { publicError, requireScope, textResult, withToolSpan } from "./mcp-helpers";
@@ -12,6 +13,9 @@ import {
   DEFAULT_PAGE_SIZE,
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENT_COUNT,
+  MAX_ENCODED_ATTACHMENT_BYTES,
+  MAX_MESSAGE_BYTES,
+  MAX_TEXT_BODY_BYTES,
   type MailAuthProps,
   type MessageMetadata,
   type AppEnv,
@@ -72,6 +76,42 @@ function pageUids(uids: number[], beforeUid: number | undefined, limit: number):
 function metadataSummary(metadata: MessageMetadata): MessageMetadata {
   return metadata;
 }
+
+const IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const MAX_IMAGE_PREVIEW_BYTES = 5 * 1024 * 1024;
+const MAX_TEXT_PREVIEW_BYTES = 1024 * 1024;
+
+function isTextLike(mimeType: string): boolean {
+  const normalized = mimeType.toLowerCase();
+  return normalized.startsWith("text/")
+    || ["application/json", "application/xml", "application/ics", "message/rfc822", "message/delivery-status"].includes(normalized)
+    || normalized.endsWith("+json")
+    || normalized.endsWith("+xml");
+}
+
+interface AttachmentDescriptor {
+  part: string;
+  filename: string | null;
+  mimeType: string;
+  encoding: string;
+  size: number;
+}
+
+async function fetchDecodedPart(imap: ImapClient, mailbox: string, uid: number, descriptor: AttachmentDescriptor): Promise<Uint8Array> {
+  const encoded = await imap.fetchBodyPart(mailbox, uid, descriptor.part, descriptor.size);
+  const content = decodeContentTransfer(encoded, descriptor.encoding);
+  if (content.byteLength > MAX_ATTACHMENT_BYTES) throw new MessageTooLargeError(`Attachment exceeds ${MAX_ATTACHMENT_BYTES} bytes`);
+  return content;
+}
+
+const forwardAttachmentSchema = z.object({
+  mailbox: mailboxSchema.optional().default("INBOX"),
+  uid: uidSchema,
+  part: z.string().regex(/^\d+(?:\.\d+)*$/u),
+  filename: z.string().min(1).max(255).optional(),
+});
+
+const messageIdSchema = z.string().max(998).regex(/^<[^<>\s]+>$/u);
 
 const MAILBOX_RESOURCE_RECENT = 10;
 
@@ -241,20 +281,34 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
   server.registerTool(
     "get_message",
     {
-      description: "Fetch one live IMAP message by UID, parse its RFC822 content, and return bounded structured MIME data. The result includes metadata.attachments[] with authoritative IMAP BODYSTRUCTURE part identifiers; pass metadata.attachments[].part unchanged to get_attachment when a separate attachment fetch is needed. Parsed attachments may already include bounded base64 bodies.",
+      description: `Fetch one live IMAP message by UID and return its headers, text and HTML bodies, and attachment list. Every attachment has a part identifier, filename, MIME type, and size; pass attachments[].part unchanged to get_attachment to read its content, or to send_email forwardAttachments to forward it without downloading it. Attachment bodies are omitted unless includeAttachmentContent is true (then attachments up to 1 MB are inlined as base64). Messages larger than ${MAX_MESSAGE_BYTES} bytes are still readable: their text parts are fetched separately and bodySource is "text_parts".`,
       inputSchema: {
         mailbox: mailboxSchema.optional().default("INBOX"),
         uid: uidSchema,
+        includeAttachmentContent: z.boolean().optional().default(false)
+          .describe("Inline base64 bodies of attachments up to 1 MB. Prefer get_attachment for a specific file."),
       },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    async ({ mailbox, uid }) => withToolSpan("get_message", async () => {
+    async ({ mailbox, uid, includeAttachmentContent }) => withToolSpan("get_message", async () => {
       try {
         requireScope(props, "mail.read");
         const result = await withUserImap(env, props, async (imap) => {
           const metadata = await imap.fetchMetadata(mailbox, uid);
-          const raw = await imap.fetchRaw(mailbox, uid, metadata.size);
-          return parseRfc822(raw, metadata, metadata.attachments);
+          if (metadata.size <= MAX_MESSAGE_BYTES) {
+            const raw = await imap.fetchRaw(mailbox, uid, metadata.size);
+            return parseRfc822(raw, metadata, metadata.attachments, { includeAttachmentContent });
+          }
+          const structure = await imap.fetchStructure(mailbox, uid);
+          const header = await imap.fetchHeader(mailbox, uid);
+          const bodies = [];
+          for (const mimeType of ["text/plain", "text/html"] as const) {
+            const textPart = structure.textParts.find((candidate) => candidate.mimeType === mimeType);
+            if (!textPart || textPart.size > MAX_TEXT_BODY_BYTES * 2) continue;
+            const content = await imap.fetchBodyPart(mailbox, uid, textPart.part, textPart.size);
+            bodies.push({ ...textPart, content });
+          }
+          return parseLargeMessage(header, structure.metadata, bodies);
         });
         return textResult({ ...result.value, account: result.account });
       } catch (error) {
@@ -266,13 +320,13 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
   server.registerTool(
     "get_attachment",
     {
-      description: "Fetch one bounded attachment body from a live IMAP message by UID and BODY part number. Call this after get_message with the same connection, mailbox, and uid, using the exact metadata.attachments[].part value returned by get_message; do not guess or renumber the IMAP part.",
+      description: `Fetch one attachment (up to ${MAX_ATTACHMENT_BYTES} bytes) from a live IMAP message by UID and part. Use the exact attachments[].part value returned by get_message with the same mailbox and uid; do not guess or renumber the IMAP part. The JSON result always carries contentBase64. Text-like files (text/*, JSON, XML, calendar) also carry the decoded text, and PNG, JPEG, GIF, and WebP images are additionally returned as image content you can look at directly.`,
       inputSchema: {
         mailbox: mailboxSchema.optional().default("INBOX"),
         uid: uidSchema,
         part: z.string()
           .regex(/^\d+(?:\.\d+)*$/u)
-          .describe("Exact IMAP BODYSTRUCTURE part returned in get_message metadata.attachments[].part."),
+          .describe("Exact IMAP part returned in get_message attachments[].part."),
       },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -283,19 +337,31 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
           const metadata = await imap.fetchMetadata(mailbox, uid);
           const descriptor = metadata.attachments.find((candidate) => candidate.part === part);
           if (!descriptor) throw new Error("Attachment part was not found in BODYSTRUCTURE");
-          const encoded = await imap.fetchBodyPart(mailbox, uid, part, descriptor.size);
-          const content = decodeContentTransfer(encoded, descriptor.encoding);
-          if (content.byteLength > MAX_ATTACHMENT_BYTES) throw new MessageTooLargeError("Attachment exceeds the safety limit");
+          const content = await fetchDecodedPart(imap, mailbox, uid, descriptor);
           return {
             uid,
             part,
             filename: descriptor.filename,
             mimeType: descriptor.mimeType,
-            contentBase64: encodeBase64(content),
+            ...(descriptor.contentId ? { contentId: descriptor.contentId } : {}),
             size: content.byteLength,
+            ...(isTextLike(descriptor.mimeType) && content.byteLength <= MAX_TEXT_PREVIEW_BYTES
+              ? { text: new TextDecoder().decode(content) }
+              : {}),
+            contentBase64: encodeBase64(content),
           };
         });
-        return textResult({ ...result.value, account: result.account });
+        const payload = textResult({ ...result.value, account: result.account });
+        const mimeType = result.value.mimeType.toLowerCase();
+        if (IMAGE_MIME_TYPES.has(mimeType) && result.value.size <= MAX_IMAGE_PREVIEW_BYTES) {
+          return {
+            content: [
+              ...payload.content,
+              { type: "image" as const, data: result.value.contentBase64, mimeType },
+            ],
+          };
+        }
+        return payload;
       } catch (error) {
         return textResult({ error: publicError(error) }, true);
       }
@@ -378,7 +444,7 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
   server.registerTool(
     "send_email",
     {
-      description: "Compose and deliver a bounded email through one account's SMTP server, then append the exact RFC822 bytes to its Sent mailbox.",
+      description: `Compose and deliver an email through the account's SMTP server, then append the exact RFC822 bytes to its Sent mailbox. Attach new files with attachments[] (base64, up to ${MAX_ATTACHMENT_BYTES} bytes each), have the server download them from public https:// links with urlAttachments[] (best for large files), or forward attachments already in the mailbox with forwardAttachments[] using the mailbox, uid, and part from get_message: the server copies them without the content passing through the conversation. An attachment with a contentId is sent inline next to the HTML body, so <img src="cid:CONTENT_ID"> displays it. For a reply, pass inReplyTo and references from the original message's Message-ID headers so it threads.`,
       inputSchema: {
         to: z.array(z.string().max(320)).min(1).max(50),
         cc: z.array(z.string().max(320)).max(50).optional().default([]),
@@ -390,18 +456,55 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
         attachments: z.array(z.object({
           filename: z.string().min(1).max(255),
           mimeType: z.string().min(3).max(128),
-          contentBase64: z.string().max(2_000_000),
-          contentId: z.string().max(320).optional(),
+          contentBase64: z.string().max(MAX_ENCODED_ATTACHMENT_BYTES),
+          contentId: z.string().max(320).optional()
+            .describe("Set to reference the file from the HTML body as cid:CONTENT_ID; it is then sent inline."),
         })).max(MAX_ATTACHMENT_COUNT).optional().default([]),
+        urlAttachments: z.array(z.object({
+          url: z.string().url().max(2048),
+          filename: z.string().min(1).max(255).optional(),
+          mimeType: z.string().min(3).max(128).optional(),
+        })).max(MAX_ATTACHMENT_COUNT).optional().default([])
+          .describe(`Files downloaded by the server from public https:// URLs (up to ${MAX_ATTACHMENT_BYTES} bytes each). Use this for large files instead of base64. filename and mimeType default to the response headers or URL.`),
+        forwardAttachments: z.array(forwardAttachmentSchema).max(MAX_ATTACHMENT_COUNT).optional().default([])
+          .describe("Attachments copied from existing messages by mailbox, uid, and part (from get_message). filename overrides the original name."),
+        inReplyTo: messageIdSchema.optional().describe("Message-ID of the message being replied to, including angle brackets."),
+        references: z.array(messageIdSchema).max(50).optional().default([]),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async ({ to, cc, bcc, replyTo, subject, text, html, attachments }) => withToolSpan("send_email", async () => {
+    async ({ to, cc, bcc, replyTo, subject, text, html, attachments, urlAttachments, forwardAttachments, inReplyTo, references }) => withToolSpan("send_email", async () => {
       try {
         requireScope(props, "mail.write");
         if (text === undefined && html === undefined) throw new Error("At least one of text or html is required");
+        if (forwardAttachments.length && !props.scopes.includes("mail.read")) throw new Error("Missing required scope: mail.read");
+        if (attachments.length + urlAttachments.length + forwardAttachments.length > MAX_ATTACHMENT_COUNT) {
+          throw new Error(`At most ${MAX_ATTACHMENT_COUNT} attachments can be sent`);
+        }
         const selected = await resolveAccount(env, props, "mail");
         const config = selected.account.config;
+        const forwarded: ComposeAttachment[] = forwardAttachments.length
+          ? await withImapConfig(config, async (imap) => {
+            const output: ComposeAttachment[] = [];
+            for (const source of forwardAttachments) {
+              const metadata = await imap.fetchMetadata(source.mailbox, source.uid);
+              const descriptor = metadata.attachments.find((candidate) => candidate.part === source.part);
+              if (!descriptor) throw new Error("Forwarded attachment part was not found in BODYSTRUCTURE");
+              if (estimatedDecodedSize(descriptor) > MAX_ATTACHMENT_BYTES) {
+                throw new MessageTooLargeError(`Attachment exceeds ${MAX_ATTACHMENT_BYTES} bytes`);
+              }
+              const content = await fetchDecodedPart(imap, source.mailbox, source.uid, descriptor);
+              output.push({
+                filename: source.filename ?? descriptor.filename ?? `attachment-${descriptor.part}`,
+                mimeType: descriptor.mimeType,
+                contentBase64: encodeBase64(content),
+              });
+            }
+            return output;
+          })
+          : [];
+        const downloaded: ComposeAttachment[] = [];
+        for (const source of urlAttachments) downloaded.push(await fetchRemoteAttachment(source));
         const composed = await SmtpClient.sendWithConfig(config, {
           from: config.email,
           to,
@@ -411,19 +514,23 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
           subject,
           text,
           html,
-          attachments,
+          attachments: [...attachments, ...downloaded, ...forwarded],
+          inReplyTo,
+          references,
         });
         try {
           const sentMailbox = await withImapConfig(config, (imap) => imap.appendToSent(composed.raw));
           return textResult({ delivery: "sent", sentSaved: true, sentMailbox, messageId: composed.messageId, account: selected.summary });
         } catch (error) {
+          // The message was delivered; only the Sent copy failed. Reporting this
+          // as a tool error makes agents retry and send duplicate emails.
           return textResult({
             delivery: "sent",
             sentSaved: false,
             sentSaveError: publicError(error),
             messageId: composed.messageId,
             account: selected.summary,
-          }, true);
+          });
         }
       } catch (error) {
         return textResult({ error: publicError(error) }, true);

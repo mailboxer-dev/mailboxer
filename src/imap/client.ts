@@ -6,14 +6,17 @@ import {
 } from "./codec";
 import {
   isMailboxChangeLine,
-  parseFetchMetadata,
+  parseFetchStructure,
   parseListLine,
   parseSearchResponse,
   parseStatusResponse,
   type MailboxStatus,
+  type TextBodyPart,
 } from "./parsers";
 import {
   MAX_ATTACHMENT_BYTES,
+  MAX_COMPOSED_MESSAGE_BYTES,
+  MAX_ENCODED_ATTACHMENT_BYTES,
   MAX_MESSAGE_BYTES,
   type Mailbox,
   type MessageMetadata,
@@ -25,6 +28,9 @@ import { protocolCommandName, withSpan } from "../tracing";
 
 const IMAP_TIMEOUT_MS = 30_000;
 const MAX_PROTOCOL_LITERAL_BYTES = MAX_MESSAGE_BYTES;
+const MAX_PROTOCOL_LINE_BYTES = 256 * 1024;
+// `* SEARCH` returns every matching UID on one line; large mailboxes need ~8 bytes per message.
+const MAX_SEARCH_LINE_BYTES = 8 * 1024 * 1024;
 
 export class ImapProtocolError extends Error {
   constructor(message: string) {
@@ -193,11 +199,15 @@ export class ImapClient {
     }
   }
 
-  private async readResponse(tag: string, maxLiteralBytes: number): Promise<ImapResponse> {
+  private async readResponse(
+    tag: string,
+    maxLiteralBytes: number,
+    maxLineBytes = MAX_PROTOCOL_LINE_BYTES,
+  ): Promise<ImapResponse> {
     const lines: string[] = [];
     const literals: Uint8Array[] = [];
     while (true) {
-      let line = await withTimeout(this.connection.readLine(), IMAP_TIMEOUT_MS, "IMAP response");
+      let line = await withTimeout(this.connection.readLine(maxLineBytes), IMAP_TIMEOUT_MS, "IMAP response");
       while (true) {
         lines.push(line);
         const literal = line.match(/\{(\d+)(?:\+)?\}$/u);
@@ -223,7 +233,11 @@ export class ImapClient {
     }
   }
 
-  private async command(command: string, maxLiteralBytes = MAX_PROTOCOL_LITERAL_BYTES): Promise<ImapResponse> {
+  private async command(
+    command: string,
+    maxLiteralBytes = MAX_PROTOCOL_LITERAL_BYTES,
+    maxLineBytes = MAX_PROTOCOL_LINE_BYTES,
+  ): Promise<ImapResponse> {
     return withSpan(
       "mail.imap.command",
       {
@@ -233,7 +247,7 @@ export class ImapClient {
       async (span) => {
         const tag = this.nextTag();
         await this.connection.writeText(`${tag} ${command}\r\n`);
-        const response = await this.readResponse(tag, maxLiteralBytes);
+        const response = await this.readResponse(tag, maxLiteralBytes, maxLineBytes);
         span.setAttribute("mail.imap.response_status", response.status);
         span.setAttribute("mail.imap.literal_count", response.literals.length);
         if (response.status !== "OK") {
@@ -369,7 +383,11 @@ export class ImapClient {
       },
       async (span) => {
         await this.selectMailbox(mailbox, true);
-        const response = await this.command(`UID SEARCH ${compileSearch(filters)}`);
+        const response = await this.command(
+          `UID SEARCH ${compileSearch(filters)}`,
+          MAX_PROTOCOL_LITERAL_BYTES,
+          MAX_SEARCH_LINE_BYTES,
+        );
         const uids = parseSearchResponse(response.lines);
         span.setAttribute("mail.imap.result_uid_count", uids.length);
         return uids;
@@ -378,6 +396,10 @@ export class ImapClient {
   }
 
   async fetchMetadata(mailbox: string, uid: number): Promise<MessageMetadata> {
+    return (await this.fetchStructure(mailbox, uid)).metadata;
+  }
+
+  async fetchStructure(mailbox: string, uid: number): Promise<{ metadata: MessageMetadata; textParts: TextBodyPart[] }> {
     if (!Number.isSafeInteger(uid) || uid < 1) throw new Error("UID must be a positive integer");
     return withSpan("mail.imap.fetch_metadata", {}, async (span) => {
       await this.selectMailbox(mailbox, true);
@@ -385,12 +407,22 @@ export class ImapClient {
         `UID FETCH ${uid} (UID FLAGS RFC822.SIZE INTERNALDATE ENVELOPE BODYSTRUCTURE)`,
         512 * 1024,
       );
-      const metadata = parseFetchMetadata(response.lines);
-      if (!metadata) throw new ImapProtocolError("IMAP response did not contain message metadata");
-      span.setAttribute("mail.imap.message_size_bytes", metadata.size);
-      span.setAttribute("mail.imap.attachment_count", metadata.attachments.length);
-      return metadata;
+      const structure = parseFetchStructure(response.lines, response.literals);
+      if (!structure) throw new ImapProtocolError("IMAP response did not contain message metadata");
+      span.setAttribute("mail.imap.message_size_bytes", structure.metadata.size);
+      span.setAttribute("mail.imap.attachment_count", structure.metadata.attachments.length);
+      return structure;
     });
+  }
+
+  /** Fetches only the header block of a message, bounded to 256 KiB. */
+  async fetchHeader(mailbox: string, uid: number): Promise<Uint8Array> {
+    if (!Number.isSafeInteger(uid) || uid < 1) throw new Error("UID must be a positive integer");
+    await this.selectMailbox(mailbox, true);
+    const response = await this.command(`UID FETCH ${uid} (UID BODY.PEEK[HEADER])`, 256 * 1024);
+    const raw = response.literals[0];
+    if (!raw) throw new ImapProtocolError("IMAP response did not contain message headers");
+    return raw;
   }
 
   async fetchRaw(mailbox: string, uid: number, expectedSize?: number): Promise<Uint8Array> {
@@ -418,10 +450,16 @@ export class ImapClient {
     );
   }
 
+  /**
+   * Fetches one body part in its transfer encoding. `expectedSize` is the
+   * BODYSTRUCTURE size, which is the encoded size (base64 is ~4/3 of the
+   * decoded bytes), so it is checked against the encoded limit; callers check
+   * the decoded size against MAX_ATTACHMENT_BYTES.
+   */
   async fetchBodyPart(mailbox: string, uid: number, part: string, expectedSize?: number): Promise<Uint8Array> {
     if (!Number.isSafeInteger(uid) || uid < 1) throw new Error("UID must be a positive integer");
     if (!/^\d+(?:\.\d+)*$/u.test(part)) throw new Error("Invalid IMAP body part");
-    if (expectedSize !== undefined && expectedSize > MAX_ATTACHMENT_BYTES) {
+    if (expectedSize !== undefined && expectedSize > MAX_ENCODED_ATTACHMENT_BYTES) {
       throw new MessageTooLargeError(`Attachment exceeds ${MAX_ATTACHMENT_BYTES} bytes`);
     }
     return withSpan(
@@ -431,7 +469,7 @@ export class ImapClient {
         await this.selectMailbox(mailbox, true);
         const response = await this.command(
           `UID FETCH ${uid} (UID BODY.PEEK[${part}])`,
-          MAX_ATTACHMENT_BYTES * 2,
+          MAX_ENCODED_ATTACHMENT_BYTES,
         );
         const raw = response.literals[0];
         if (!raw) throw new ImapProtocolError("IMAP response did not contain attachment content");
@@ -471,7 +509,7 @@ export class ImapClient {
           return;
         }
         if (!this.supports("UIDPLUS")) {
-          throw new ImapProtocolError("The iCloud IMAP server does not advertise MOVE or UIDPLUS");
+          throw new ImapProtocolError("The IMAP server does not advertise MOVE or UIDPLUS");
         }
         span.setAttribute("mail.imap.move_strategy", "copy_delete");
         await this.command(`UID COPY ${uidSet} ${quoteImapMailboxName(destination)}`);
@@ -520,7 +558,7 @@ export class ImapClient {
       async (span) => {
         const sent = (await this.listMailboxes()).find((candidate) => candidate.specialUse?.toLowerCase() === "\\sent");
         if (!sent) throw new ImapProtocolError("No IMAP mailbox advertised with the \\Sent special-use flag");
-        if (raw.byteLength > MAX_MESSAGE_BYTES) throw new MessageTooLargeError("Sent message is too large");
+        if (raw.byteLength > MAX_COMPOSED_MESSAGE_BYTES) throw new MessageTooLargeError("Sent message is too large");
         const tag = this.nextTag();
         await this.connection.writeText(
           `${tag} APPEND ${quoteImapMailboxName(sent.name)} (\\Seen) {${raw.byteLength}}\r\n`,
