@@ -49,6 +49,7 @@ const previewModel: AuthPageModel = {
   kind: "account-form",
   title: "Connect mailboxer",
   clientName: "ChatGPT",
+  redirectHost: "chatgpt.com",
   state: "preview-state",
   target: "start",
   step: "email",
@@ -75,6 +76,21 @@ function ApplePasswordHelp({ includeWarning = false }: { includeWarning?: boolea
   );
 }
 
+function ClientNotice({ page }: { page: AuthPageModel }) {
+  return (
+    <div className="mb-6 rounded-lg border bg-muted/40 px-4 py-3 text-sm leading-relaxed" data-testid="client-notice">
+      <p>
+        <span className="font-semibold text-foreground">{page.clientName}</span>
+        {" is asking to access your account. After you connect, you'll be sent to "}
+        <span className="font-mono font-semibold text-foreground">{page.redirectHost ?? "the app"}</span>.
+      </p>
+      <p className="mt-1 text-muted-foreground">
+        App names are chosen by the app itself. Only continue if you started this from an app you trust and that address is where you expect to go.
+      </p>
+    </div>
+  );
+}
+
 function PageFrame({ page, children }: { page: AuthPageModel; children: React.ReactNode }) {
   const description = page.step === "email"
     ? "Start with the email address you want to connect."
@@ -93,6 +109,7 @@ function PageFrame({ page, children }: { page: AuthPageModel; children: React.Re
             <CardDescription className="text-base">{description}</CardDescription>
           </CardHeader>
           <CardContent>
+            <ClientNotice page={page} />
             {page.message?.kind === "error" ? (
               <Alert className="mb-6">
                 <Info aria-hidden="true" />

@@ -57,6 +57,8 @@ export interface LandingPageModel {
 interface AuthPageBase {
   version: 1;
   clientName: string;
+  /** Host (or app scheme) that receives the authorization code. */
+  redirectHost?: string;
   title: string;
   message?: {
     kind: "error" | "status";
