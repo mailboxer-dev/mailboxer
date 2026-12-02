@@ -56,6 +56,33 @@ describe("transcript-backed SMTP socket", () => {
     }
   });
 
+  it("accepts 251 forwarded-recipient replies", async () => {
+    const socket = new TranscriptSocket(mixedChunks(
+      "220 smtp.example ESMTP ready\r\n",
+      "250-smtp.example\r\n250 STARTTLS\r\n",
+      "220 Ready to start TLS\r\n",
+      "250-smtp.example\r\n250 AUTH PLAIN\r\n",
+      "235 Authenticated\r\n",
+      "250 OK\r\n",
+      "251 User not local; will forward\r\n",
+      "354 Go ahead\r\n",
+      "250 queued\r\n",
+    ));
+    const client = await SmtpClient.open(config, async () => socket);
+    try {
+      const result = await client.send({
+        from: config.email,
+        to: ["forwarded@example.com"],
+        subject: "Forwarded",
+        text: "hello",
+        messageId: "<smtp-251@example.com>",
+      });
+      expect(result.messageId).toBe("<smtp-251@example.com>");
+    } finally {
+      client.close();
+    }
+  });
+
   it("prefers AUTH PLAIN and uses the configured SMTP credentials", async () => {
     const socket = new TranscriptSocket(mixedChunks(
       "220 smtp.example ESMTP ready\r\n",
