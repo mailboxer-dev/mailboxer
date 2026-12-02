@@ -255,6 +255,8 @@ The legal pages describe what the software stores. Set `OPERATOR_NAME` and `CONT
 
 ### Data retention
 
+People can delete their saved account themselves, effective at once. The `/delete-account` page asks for the address and the password that works for it today, finds the servers for that address the same way sign-in does, and logs in to the IMAP server to check it; the saved password and saved servers are never used. It then deletes every record saved for that address, found through a keyed-hash address index (`mail:account-address:v1:*`, one key per record), and revokes their grants. Records saved before that index existed are indexed by the scheduled sweep's first full pass. From a connected agent, the `delete_account` tool deletes the connection's own record after the agent passes the connected address as confirmation.
+
 A daily cron trigger deletes accounts that have not been used for 365 days: no sign-in and no token issued or refreshed for a connected agent. Deleting an account removes its encrypted record, its address index entry, and every OAuth grant and token issued for it. Accounts saved before this existed start their year on the first run. The same job deletes keys left by earlier versions that no code reads (`mail:account-vault:v2:*`, `mail:account-index:v2:*`, `mail:account-email-index:v2:*`).
 
 ### Listing in the MCP Registry

@@ -9,6 +9,7 @@ import {
   findAccountDraft,
   newAccountDraft,
   verifyAccountSubmission,
+  verifyMailboxOwner,
   type AccountDraft,
   type AccountSubmission,
 } from "./accounts";
@@ -18,6 +19,7 @@ import {
   renderAuthPage,
   type AccountFormModel,
   type AccountFormStep,
+  type DeleteAccountPageModel,
   type InstanceOperator,
   type LandingPageModel,
 } from "./auth-ui";
@@ -26,12 +28,13 @@ import { connectionNameFromResource } from "./connections";
 import { documentPageModel, isDocumentSlug, renderDocumentHtml, renderGuideHtml, renderLandingHtml } from "../ui/server";
 import { guidePageModel } from "./guides";
 import { DOCUMENT_SLUGS, robotsText, sitemapXml } from "./site";
-import { touchAccountActivity } from "./retention";
+import { deleteAccountData, findAccountsByAddress, touchAccountActivity } from "./retention";
 import { MailCredentialError } from "./credentials";
 import { logFailure } from "./diagnostics";
 import { AccountDiscoveryError, discoverAccountSettings, UnsupportedProviderError } from "./discovery";
 import { passwordGuideForAddress } from "./discovery/known-providers";
 import { LEGACY_AGENT_SETUP_PATH, LLMS_TXT_PATH, llmsTxt } from "./llms";
+import { logEvent } from "./telemetry";
 import {
   allowSignInAttempt,
   clearAccountFailures,
@@ -68,6 +71,7 @@ interface StoredAuthState {
 export interface CredentialAuthDependencies {
   verifyAccountSubmission?: typeof verifyAccountSubmission;
   discoverAccountSettings?: typeof discoverAccountSettings;
+  verifyMailboxOwner?: typeof verifyMailboxOwner;
 }
 
 const authRequestSchema = z.object({
@@ -910,6 +914,142 @@ async function completeAuthorization(
   return finishAuthorization(draft, { claimAddress: true });
 }
 
+/* ---------- Self-service account deletion ---------- */
+
+export const DELETE_ACCOUNT_PATH = "/delete-account";
+const DELETE_COOKIE_NAME = "mailboxer_delete";
+const DELETE_FORM_TTL_SECONDS = 30 * 60;
+const DELETE_SIGNATURE_CONTEXT = "mailboxer delete form v1\u0000";
+const DELETE_NEXT_STEPS = "To finish, remove mailboxer from your apps and revoke the app password you created for it at your email provider.";
+
+function deleteCookie(request: Request, value: string, maxAge: number): string {
+  return `${DELETE_COOKIE_NAME}=${value}; Max-Age=${maxAge}; Path=${DELETE_ACCOUNT_PATH}; HttpOnly; SameSite=Strict${secureCookieAttribute(request)}`;
+}
+
+/** Renders the deletion form with a fresh token bound to a signed cookie. */
+async function deleteAccountPage(
+  request: Request,
+  env: OAuthEnv,
+  address = "",
+  message?: DeleteAccountPageModel["message"],
+  status = 200,
+): Promise<Response> {
+  const secret = getCredentialsEncryptionSecret(env);
+  const token = randomToken(32);
+  const signature = await signState(`${DELETE_SIGNATURE_CONTEXT}${token}`, secret);
+  const body = renderUiPage({
+    version: 1,
+    kind: "delete-account",
+    title: "Delete your account",
+    token,
+    address,
+    ...(message ? { message } : {}),
+  });
+  return buildHtmlResponse(request, body, "'self'", status, deleteCookie(request, `${token}.${signature}`, DELETE_FORM_TTL_SECONDS));
+}
+
+async function deleteFormIsBound(request: Request, token: string, secret: string): Promise<boolean> {
+  if (!STATE_TOKEN_PATTERN.test(token)) return false;
+  const [cookieToken, signature] = cookieValue(request, DELETE_COOKIE_NAME)?.split(".") ?? [];
+  return cookieToken === token && Boolean(signature) && await verifyState(`${DELETE_SIGNATURE_CONTEXT}${token}`, signature, secret);
+}
+
+/**
+ * Deletes a saved account after the person proves, live, that they can sign
+ * in to the mailbox now. The saved password is never compared: people often
+ * no longer have the app password they connected with, and a new valid one is
+ * just as good a proof. The servers come from discovery only, never from the
+ * form or from a saved record, so a login proves control of the address.
+ */
+async function completeAccountDeletion(
+  request: Request,
+  env: OAuthEnv,
+  dependencies: Required<CredentialAuthDependencies>,
+): Promise<Response> {
+  assertCredentialConfiguration(env);
+  const secret = getCredentialsEncryptionSecret(env);
+  const form = await readForm(request);
+  if (!await deleteFormIsBound(request, form.get("delete_token")?.trim() ?? "", secret) && !sameOriginFormSubmission(request)) {
+    return flowError(request, "Invalid deletion form", 400, {
+      title: "This page has expired",
+      text: "Nothing was deleted.",
+      next: `Open ${new URL(DELETE_ACCOUNT_PATH, request.url).toString()} again and try once more.`,
+    });
+  }
+  const error = (text: string) => ({ kind: "error" as const, text });
+  const addressResult = z.string().trim().email().max(320).safeParse(form.get("address") ?? "");
+  const address = addressResult.success ? addressResult.data.toLowerCase() : (form.get("address") ?? "").trim().slice(0, 320);
+  const password = form.get("password") ?? "";
+  if (!addressResult.success) return deleteAccountPage(request, env, address, error("Enter a valid email address."), 400);
+  if (!password || password.length > 256) return deleteAccountPage(request, env, address, error("Enter the current password for this address."), 400);
+  if (!await allowSignInAttempt(env, request)) {
+    return deleteAccountPage(request, env, address, error("Too many attempts from this network. Wait a minute, then try again."), 429);
+  }
+  if (await isAccountLocked(env, address)) return deleteAccountPage(request, env, address, error(ACCOUNT_LOCKED_MESSAGE), 429);
+
+  const fallback = "Ask your agent to delete it with the delete_account tool, from the connection that uses this address, or use the contact on the support page.";
+  let settings: DiscoveredAccountSettings | undefined;
+  if (detectAccountPreset(address) === "custom") {
+    try {
+      settings = await dependencies.discoverAccountSettings(address);
+    } catch (discoveryError) {
+      if (discoveryError instanceof UnsupportedProviderError) {
+        return deleteAccountPage(request, env, address, error(discoveryError.message), 400);
+      }
+      if (!(discoveryError instanceof AccountDiscoveryError)) {
+        logFailure("account_discovery_failed", { operation: "delete_account" }, discoveryError);
+      }
+      return deleteAccountPage(request, env, address, error(`We couldn't find the mail server for this address. ${fallback}`), 400);
+    }
+    if (!settings.mail) {
+      return deleteAccountPage(request, env, address, error(`We couldn't find the mail server for this address. ${fallback}`), 400);
+    }
+  }
+
+  let owner: Awaited<ReturnType<typeof verifyMailboxOwner>>;
+  try {
+    owner = await dependencies.verifyMailboxOwner(env, { address, password, ...(settings?.mail ? { mail: settings.mail } : {}) });
+  } catch (verificationError) {
+    if (!isVerificationError(verificationError)) throw verificationError;
+    await recordAccountFailure(env, address);
+    return deleteAccountPage(
+      request,
+      env,
+      address,
+      error("We couldn't sign in with this password. Use the password that works for this address today, such as a new app password."),
+      401,
+    );
+  }
+  await clearAccountFailures(env, owner.address);
+
+  // The person just signed in to this address on the servers its domain
+  // publishes, so every record saved for it is theirs to delete, including
+  // older ones that name other servers.
+  const records = await findAccountsByAddress(env, owner.address);
+  for (const record of records) await deleteAccountData(env, env.OAUTH_PROVIDER, record.userId, record.account.address);
+  logEvent("info", "account_deleted", { source: "web", records: records.length });
+  const notice = records.length
+    ? {
+        title: "Your account is deleted",
+        text: `mailboxer no longer keeps the address, server settings or password for ${owner.address}, and every app connected to it lost access. Your mail, calendars and contacts at your provider were not touched.`,
+        next: DELETE_NEXT_STEPS,
+      }
+    : {
+        title: "Nothing was saved for this address",
+        text: `mailboxer has no saved details for ${owner.address}, so there was nothing to delete.`,
+        next: DELETE_NEXT_STEPS,
+      };
+  const headers = publicHeaders(request, "text/html; charset=utf-8");
+  if (!isLocalDevelopmentRequest(request)) {
+    headers.set(
+      "Content-Security-Policy",
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+    );
+  }
+  headers.set("Set-Cookie", deleteCookie(request, "", 0));
+  return new Response(renderUiPage({ version: 1, kind: "notice", ...notice }), { status: 200, headers });
+}
+
 /** Optional operator details shown on the legal and support pages. */
 function instanceOperator(env: OAuthEnv): InstanceOperator {
   const text = (value: string | undefined) => value?.trim().slice(0, 300) || undefined;
@@ -939,6 +1079,7 @@ export function createCredentialAuthHandler(dependencies: CredentialAuthDependen
   const resolved: Required<CredentialAuthDependencies> = {
     verifyAccountSubmission: dependencies.verifyAccountSubmission ?? verifyAccountSubmission,
     discoverAccountSettings: dependencies.discoverAccountSettings ?? discoverAccountSettings,
+    verifyMailboxOwner: dependencies.verifyMailboxOwner ?? verifyMailboxOwner,
   };
   return {
     async fetch(request, env) {
@@ -947,6 +1088,14 @@ export function createCredentialAuthHandler(dependencies: CredentialAuthDependen
         if (url.pathname === "/authorize") {
           if (request.method === "GET") return await beginCredentialAuthorization(request, env);
           if (request.method === "POST") return await completeAuthorization(request, env, resolved);
+          return methodNotAllowed("GET, POST");
+        }
+        if (url.pathname === DELETE_ACCOUNT_PATH) {
+          if (request.method === "GET") {
+            assertCredentialConfiguration(env);
+            return await deleteAccountPage(request, env);
+          }
+          if (request.method === "POST") return await completeAccountDeletion(request, env, resolved);
           return methodNotAllowed("GET, POST");
         }
         if (url.pathname === "/") {

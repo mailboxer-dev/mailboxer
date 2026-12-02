@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { detectAccountPreset } from "./auth-ui";
 import { getCredentialsEncryptionSecret, icloudMailConfig } from "./config";
 import { verifyMailCredentials } from "./credentials";
 import { DavClient } from "./dav/client";
@@ -6,6 +7,7 @@ import { logFailure } from "./diagnostics";
 import { ImapClient } from "./imap/client";
 import { SmtpClient } from "./smtp/client";
 import { customDavConfig, ICLOUD_DAV_CONFIG } from "./providers";
+import type { DiscoveredMailSettings } from "./discovery/types";
 import type {
   AccountCapability,
   AccountSummary,
@@ -392,6 +394,22 @@ function draftFromRecord(record: AccountRecord): AccountDraft {
   return { userId: record.userId, baseRevision: record.revision, account: record.account };
 }
 
+/**
+ * One key per saved record, under a prefix derived from its address, so every
+ * record for an address can be listed without reading the others. Unlike the
+ * email index, which names one record, this lists them all, including older
+ * records on other servers.
+ */
+const ADDRESS_RECORDS_PREFIX = "mail:account-address:v1:";
+
+export async function addressRecordsPrefix(address: string, secret: string): Promise<string> {
+  return `${ADDRESS_RECORDS_PREFIX}${await indexDigest(normalizeAddress(address), EMAIL_INDEX_CONTEXT, secret)}:`;
+}
+
+export async function addressRecordKey(address: string, userId: string, secret: string): Promise<string> {
+  return `${await addressRecordsPrefix(address, secret)}${userId}`;
+}
+
 export async function newIndexKey(email: string, secret: string): Promise<string> {
   return `mail:account-email-index:v3:${await indexDigest(normalizeAddress(email), EMAIL_INDEX_CONTEXT, secret)}`;
 }
@@ -451,6 +469,7 @@ export async function commitAccountDraft(env: AppEnv, draft: AccountDraft, optio
   const key = `${ACCOUNT_KEY_PREFIX}${record.userId}`;
   await env.OAUTH_KV.put(key, await encryptRecord(record, key, secret));
   await env.OAUTH_KV.put(index, record.userId);
+  await env.OAUTH_KV.put(await addressRecordKey(record.account.address, record.userId, secret), "1");
   return record;
 }
 
@@ -469,4 +488,63 @@ export async function resolveAccount(env: AppEnv, props: AuthProps, capability?:
   if (!record) throw new AccountError("Account is not configured; reconnect the MCP server");
   if (capability && !record.account.capabilities[capability]) throw new AccountError(`The connected account does not support ${capability}`);
   return { account: record.account, summary: accountSummary(record.account) };
+}
+
+/** The servers and login a person just proved they can sign in to. */
+export type VerifiedMailbox = Pick<StoredMailAccount, "preset" | "address" | "config">;
+
+export interface MailboxOwnerProof {
+  address: string;
+  password: string;
+  /** Incoming and outgoing servers found by discovery; unused for iCloud. */
+  mail?: DiscoveredMailSettings;
+}
+
+/**
+ * Prove that someone can sign in to a mailbox right now, by logging in to its
+ * IMAP server with the password they just typed.
+ *
+ * Only the incoming server is checked: deleting saved details should not fail
+ * because outgoing mail is misconfigured. The stored password and stored
+ * server settings are never used, for the same reason as at sign-in: anyone
+ * can save a record for any address on a server they control.
+ */
+export async function verifyMailboxOwner(
+  env: AppEnv,
+  proof: MailboxOwnerProof,
+  dependencies: Pick<VerifyAccountDependencies, "imapOpen"> = {},
+): Promise<VerifiedMailbox> {
+  const address = normalizeAddress(z.string().trim().email().max(320).parse(proof.address));
+  const preset = detectAccountPreset(address);
+  if (preset === "icloud") {
+    const verified = await verifyMailCredentials(
+      env,
+      { email: address, appPassword: proof.password },
+      ["mail.read"],
+      { imapOpen: dependencies.imapOpen },
+    );
+    return { preset, address, config: icloudMailConfig(verified) };
+  }
+  if (!proof.mail) throw new AccountError("We couldn't find the incoming mail server for this address");
+  const config = customConfig({
+    preset: "custom",
+    address,
+    imapHost: proof.mail.imapHost,
+    imapPort: proof.mail.imapPort,
+    imapTlsMode: proof.mail.imapTlsMode,
+    imapUser: proof.mail.imapUser,
+    imapPassword: proof.password,
+    smtpHost: proof.mail.smtpHost,
+    smtpPort: proof.mail.smtpPort,
+    smtpTlsMode: proof.mail.smtpTlsMode,
+    sameSmtpCredentials: true,
+  });
+  try {
+    const imap = await (dependencies.imapOpen ?? ImapClient.open)(config);
+    imap.close();
+  } catch (error) {
+    logFailure("account_ownership_verification_failed", { service: "imap", tls_mode: config.imapTlsMode }, error);
+    throw new AccountError("We couldn't sign in to this mailbox");
+  }
+  return { preset, address, config };
 }

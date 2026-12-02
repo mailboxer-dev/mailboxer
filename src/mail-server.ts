@@ -1,6 +1,7 @@
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { resolveAccount } from "./accounts";
+import { AccountError, resolveAccount } from "./accounts";
+import { deleteAccountData } from "./retention";
 import { MessageTooLargeError, withImapConfig, type ImapClient } from "./imap/client";
 import type { MailboxStatus } from "./imap/parsers";
 import { parseRfc822, parseLargeMessage, decodeContentTransfer, encodeBase64, estimatedDecodedSize, type ComposeAttachment } from "./mime";
@@ -560,6 +561,31 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
 
   registerDavTools(server, env, props);
 
+  server.registerTool(
+    "delete_account",
+    {
+      title: "Delete account",
+      description: "Permanently delete this connection's saved account from mailboxer: the encrypted email address, server settings and password, and the access of every app connected to it. Mail, calendars and contacts at the provider are not touched. Use only when the user explicitly asks to delete their mailboxer account, and confirm with them first. Pass the connected address from get_account as confirmAddress. Afterwards every connection to this account stops working until the user signs in again.",
+      inputSchema: { confirmAddress: z.string().max(320) },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ confirmAddress }) => withToolSpan("delete_account", async () => {
+      try {
+        if (!props?.userId) throw new Error("Missing authenticated user");
+        const { summary } = await resolveAccount(env, props);
+        if (confirmAddress.trim().toLowerCase() !== summary.address.toLowerCase()) {
+          throw new AccountError("confirmAddress must be the address of the connected account");
+        }
+        // Only this connection's own record: holding a token proves control of
+        // that record, not of the address, which another record may also name.
+        await deleteAccountData(env, env.OAUTH_PROVIDER, props.userId, summary.address);
+        return textResult({ deleted: true, address: summary.address });
+      } catch (error) {
+        return textResult({ error: publicError(error) }, true);
+      }
+    }),
+  );
+
   return server;
 }
 
@@ -586,4 +612,5 @@ export const TOOL_NAMES = [
   "create_contact",
   "update_contact",
   "delete_contact",
+  "delete_account",
 ] as const;
