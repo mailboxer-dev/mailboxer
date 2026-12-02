@@ -378,8 +378,8 @@ export const KNOWN_PROVIDERS: readonly KnownProvider[] = [
       provider: "Purelymail",
       kind: "account-password",
       label: "Purelymail password",
-      text: "Use your Purelymail password. If two-factor authentication is on, create an app password instead.",
-      helpUrl: "https://purelymail.com/docs/setup/technical",
+      text: "Use your Purelymail password. With two-factor authentication, create an app password instead, and give it both the mail (IMAP/SMTP) and DAV scopes so calendar and contacts work too.",
+      helpUrl: "https://support.purelymail.com/support/solutions/articles/159000437383",
     },
   },
   {
