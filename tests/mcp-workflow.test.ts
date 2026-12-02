@@ -303,7 +303,7 @@ describe("MCP email-to-calendar workflow regression", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     try {
-      const message = await callTool<MessageResult>(handler, 1, "get_message", { mailbox, uid }, environment);
+      const message = await callTool<MessageResult>(handler, 1, "get_message", { mailbox, uid, includeAttachmentContent: true }, environment);
       expect(message.account).toMatchObject({ accountId });
       expect(message.metadata).toMatchObject({ uid, attachments: [{ part: attachmentPart, filename: "hospices-ticket.pdf" }] });
       expect(message.text).toContain("2026-09-14");

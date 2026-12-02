@@ -93,7 +93,7 @@ describe("RFC822 and SMTP MIME handling", () => {
       size: 4,
     }];
 
-    const parsed = await parseRfc822(raw, { ...metadata, attachments: attachmentParts }, attachmentParts);
+    const parsed = await parseRfc822(raw, { ...metadata, attachments: attachmentParts }, attachmentParts, { includeAttachmentContent: true });
 
     expect(parsed.attachments).toHaveLength(2);
     expect(parsed.attachments[0]).toMatchObject({ mimeType: "text/calendar", part: null });

@@ -8,6 +8,15 @@ import {
 import { decodeWords } from "postal-mime";
 import type { AddressInfo, AttachmentPart, Mailbox, MessageMetadata } from "../types";
 
+/** A text/plain or text/html body leaf found in BODYSTRUCTURE. */
+export interface TextBodyPart {
+  part: string;
+  mimeType: "text/plain" | "text/html";
+  charset: string;
+  encoding: string;
+  size: number;
+}
+
 function stringValue(value: ImapValue | undefined): string | null {
   return asString(value);
 }
@@ -112,6 +121,7 @@ function collectAttachmentParts(
   node: ImapValue,
   part: string,
   output: AttachmentPart[],
+  textParts: TextBodyPart[] = [],
 ): void {
   const list = asList(node);
   if (!list.length) return;
@@ -119,7 +129,7 @@ function collectAttachmentParts(
   if (Array.isArray(list[0])) {
     let child = 0;
     while (child < list.length && Array.isArray(list[child])) {
-      collectAttachmentParts(list[child], part ? `${part}.${child + 1}` : `${child + 1}`, output);
+      collectAttachmentParts(list[child], part ? `${part}.${child + 1}` : `${child + 1}`, output, textParts);
       child += 1;
     }
     return;
@@ -134,28 +144,46 @@ function collectAttachmentParts(
     mimeParameter(parameters, "NAME") ??
     null;
   const mimeType = `${type}/${subtype}`;
-  const isTextWithoutFilename = type === "text" && !filename && !disposition.type;
-  const shouldExpose = !isTextWithoutFilename || Boolean(disposition.type);
-  if (shouldExpose) {
-    const sizeText = stringValue(list[6]);
-    const size = sizeText && /^\d+$/u.test(sizeText) ? Number(sizeText) : 0;
-    const contentId = stringValue(list[3])?.replace(/^<|>$/gu, "");
-    output.push({
-      part: part || "1",
-      filename,
-      mimeType,
-      disposition: disposition.type,
-      encoding: stringValue(list[5])?.toLowerCase() ?? "binary",
-      size,
-      ...(contentId ? { contentId } : {}),
-    });
+  const sizeText = stringValue(list[6]);
+  const size = sizeText && /^\d+$/u.test(sizeText) ? Number(sizeText) : 0;
+  const encoding = stringValue(list[5])?.toLowerCase() ?? "binary";
+  // A text part without a filename is a message body unless it is explicitly
+  // marked as an attachment. Inline text bodies (Content-Disposition: inline,
+  // as sent by Apple Mail) are bodies, not attachments.
+  const isTextBody = type === "text" && !filename && disposition.type !== "attachment";
+  if (isTextBody) {
+    if (subtype === "plain" || subtype === "html") {
+      textParts.push({
+        part: part || "1",
+        mimeType: `text/${subtype}`,
+        charset: parameters.get("CHARSET") ?? "utf-8",
+        encoding,
+        size,
+      });
+    }
+    return;
   }
+  const contentId = stringValue(list[3])?.replace(/^<|>$/gu, "");
+  output.push({
+    part: part || "1",
+    filename,
+    mimeType,
+    disposition: disposition.type,
+    encoding,
+    size,
+    ...(contentId ? { contentId } : {}),
+  });
 }
 
 export function parseAttachmentParts(value: ImapValue | undefined): AttachmentPart[] {
-  const output: AttachmentPart[] = [];
-  if (value) collectAttachmentParts(value, "", output);
-  return output;
+  return parseBodyStructure(value).attachments;
+}
+
+export function parseBodyStructure(value: ImapValue | undefined): { attachments: AttachmentPart[]; textParts: TextBodyPart[] } {
+  const attachments: AttachmentPart[] = [];
+  const textParts: TextBodyPart[] = [];
+  if (value) collectAttachmentParts(value, "", attachments, textParts);
+  return { attachments, textParts };
 }
 
 export function parseListLine(line: string): Mailbox | null {
@@ -211,6 +239,13 @@ export function inlineLiterals(lines: string[], literals: Uint8Array[]): string[
 }
 
 export function parseFetchMetadata(rawLines: string[], literals: Uint8Array[] = []): MessageMetadata | null {
+  return parseFetchStructure(rawLines, literals)?.metadata ?? null;
+}
+
+export function parseFetchStructure(
+  rawLines: string[],
+  literals: Uint8Array[] = [],
+): { metadata: MessageMetadata; textParts: TextBodyPart[] } | null {
   const lines = inlineLiterals(rawLines, literals);
   const fetchStart = lines.findIndex((line) => /^\*\s+\d+\s+FETCH\s+/iu.test(line));
   if (fetchStart < 0) return null;
@@ -231,7 +266,8 @@ export function parseFetchMetadata(rawLines: string[], literals: Uint8Array[] = 
   const sizeText = stringValue(fields.get("RFC822.SIZE"));
   const size = sizeText && /^\d+$/u.test(sizeText) ? Number(sizeText) : 0;
   const envelope = asList(fields.get("ENVELOPE"));
-  return {
+  const structure = parseBodyStructure(fields.get("BODYSTRUCTURE"));
+  const metadata: MessageMetadata = {
     uid: Number(uidText),
     flags,
     size,
@@ -245,8 +281,9 @@ export function parseFetchMetadata(rawLines: string[], literals: Uint8Array[] = 
     bcc: parseAddressList(envelope[7]),
     inReplyTo: stringValue(envelope[8]),
     messageId: stringValue(envelope[9]),
-    attachments: parseAttachmentParts(fields.get("BODYSTRUCTURE")),
+    attachments: structure.attachments,
   };
+  return { metadata, textParts: structure.textParts };
 }
 
 export function parseSearchResponse(lines: string[]): number[] {

@@ -161,9 +161,13 @@ export interface ParsedMessage {
     filename: string | null;
     mimeType: string;
     disposition: string | null;
-    contentBase64: string;
+    contentId?: string;
+    contentBase64?: string;
+    contentOmitted?: "not_requested" | "too_large";
     size: number;
   }>;
+  /** "full" when the whole message was parsed, "text_parts" when only the text bodies of a large message were fetched. */
+  bodySource?: "full" | "text_parts";
 }
 
 export interface SendResult {
@@ -175,7 +179,16 @@ export interface SendResult {
 }
 
 export const DEFAULT_PAGE_SIZE = 50;
+/** Largest message that is downloaded and MIME-parsed whole by get_message. Larger messages fall back to fetching their text parts only. */
 export const MAX_MESSAGE_BYTES = 2 * 1024 * 1024;
-export const MAX_ATTACHMENT_BYTES = 1024 * 1024;
-export const MAX_COMPOSED_MESSAGE_BYTES = 4 * 1024 * 1024;
+/** Largest decoded attachment that can be read, sent, or forwarded. */
+export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+/** Base64 with CRLF every 76 characters: 4/3 of the bytes plus 2/76 for line breaks, with slack for headers. */
+export const MAX_ENCODED_ATTACHMENT_BYTES = Math.ceil(MAX_ATTACHMENT_BYTES * 4 / 3 * 78 / 76) + 64 * 1024;
+/** Largest outgoing RFC822 message, including base64 overhead. Below the 20 MB limit of iCloud and the 25 MB limit of Gmail. */
+export const MAX_COMPOSED_MESSAGE_BYTES = 18 * 1024 * 1024;
+/** Largest text or HTML body read from a message that is too large to parse whole. */
+export const MAX_TEXT_BODY_BYTES = 1024 * 1024;
+/** Attachments up to this size are inlined in get_message when content is requested. */
+export const MAX_INLINE_ATTACHMENT_BYTES = 1024 * 1024;
 export const MAX_ATTACHMENT_COUNT = 10;
