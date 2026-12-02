@@ -287,6 +287,7 @@ describe("public onboarding routes", () => {
     ["/privacy", "Privacy policy", "AES-256-GCM"],
     ["/terms", "Terms of service", "Acceptable use"],
     ["/support", "Support", "open an issue on GitHub"],
+    ["/legal", "Legal notice", "101 Townsend Street"],
   ])("serves %s as static HTML without scripts", async (path, title, text) => {
     const authFetch = authFetchFor();
     const env = { ...oauthEnv(), OPERATOR_NAME: "Example Ops", CONTACT_EMAIL: "help@hosted.example" } as AppEnv;
@@ -312,6 +313,16 @@ describe("public onboarding routes", () => {
     expect(privacy).toContain("Example Ops, who runs hosted.example");
     expect(privacy).toContain("mailto:help@hosted.example");
 
+    const legal = await (await authFetch(new Request("https://hosted.example/legal"), {
+      ...configured,
+      OPERATOR_REGISTRATION: "SAS, RCS Lyon 981 365 760",
+      OPERATOR_ADDRESS: "1 cours Docteur Jean Damidot, 69100 Villeurbanne, France",
+      PUBLICATION_DIRECTOR: "Jane Doe",
+    } as AppEnv, context)).text();
+    expect(legal).toContain("Example Ops</span>, SAS, RCS Lyon 981 365 760");
+    expect(legal).toContain("Registered office: 1 cours Docteur Jean Damidot");
+    expect(legal).toContain("Publication director: Jane Doe");
+
     const bare = await (await authFetch(new Request("https://self-host.example/privacy"), oauthEnv(), context)).text();
     expect(bare).toContain("the person who runs self-host.example");
     expect(bare).not.toContain("mailto:");
@@ -330,7 +341,7 @@ describe("public onboarding routes", () => {
     const sitemap = await authFetch(new Request("https://hosted.example/sitemap.xml"), oauthEnv(), context);
     expect(sitemap.headers.get("Content-Type")).toBe("application/xml; charset=utf-8");
     const xml = await sitemap.text();
-    for (const path of ["/", "/docs", "/privacy", "/terms", "/support"]) {
+    for (const path of ["/", "/docs", "/privacy", "/terms", "/support", "/legal"]) {
       expect(xml).toContain(`<loc>https://hosted.example${path}</loc>`);
     }
   });
@@ -350,7 +361,7 @@ describe("public onboarding routes", () => {
 
   it("returns method errors for public routes without changing the unknown-route contract", async () => {
     const authFetch = authFetchFor();
-    for (const path of ["/", "/docs", "/privacy", "/terms", "/support", "/robots.txt", "/sitemap.xml", "/agent-setup/prompt.md", "/llms.txt", "/.well-known/openai-apps-challenge", "/health"]) {
+    for (const path of ["/", "/docs", "/privacy", "/terms", "/support", "/legal", "/robots.txt", "/sitemap.xml", "/agent-setup/prompt.md", "/llms.txt", "/.well-known/openai-apps-challenge", "/health"]) {
       const response = await authFetch(new Request(`https://hosted.example${path}`, { method: "POST" }), oauthEnv(), context);
       expect(response.status).toBe(405);
       expect(response.headers.get("Allow")).toBe("GET, HEAD");

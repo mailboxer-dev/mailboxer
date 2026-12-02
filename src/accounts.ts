@@ -66,7 +66,7 @@ const recordSchema = z.object({
   revision: z.number().int().min(1),
   account: storedAccountSchema,
 });
-const ACCOUNT_KEY_PREFIX = "mail:account:v3:";
+export const ACCOUNT_KEY_PREFIX = "mail:account:v3:";
 const envelopeSchema = z.object({
   version: z.literal(2),
   iv: z.string().min(1).max(64),
@@ -183,7 +183,7 @@ async function decryptRecord(value: string, aad: string, secret: string): Promis
   }
 }
 
-function normalizeAddress(value: string): string {
+export function normalizeAddress(value: string): string {
   return value.trim().toLowerCase();
 }
 
@@ -392,7 +392,7 @@ function draftFromRecord(record: AccountRecord): AccountDraft {
   return { userId: record.userId, baseRevision: record.revision, account: record.account };
 }
 
-async function newIndexKey(email: string, secret: string): Promise<string> {
+export async function newIndexKey(email: string, secret: string): Promise<string> {
   return `mail:account-email-index:v3:${await indexDigest(normalizeAddress(email), EMAIL_INDEX_CONTEXT, secret)}`;
 }
 

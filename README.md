@@ -190,7 +190,7 @@ The validation job is read-only and does not persist GitHub credentials while it
 
 ### Public pages and operator details
 
-Every instance serves its own documentation, privacy policy, terms, and support pages at `/docs`, `/privacy`, `/terms`, and `/support`, plus `/robots.txt` and `/sitemap.xml`. The landing page and these pages are rendered on the server, so they can be read without JavaScript.
+Every instance serves its own documentation, privacy policy, terms, support and legal notice pages at `/docs`, `/privacy`, `/terms`, `/support`, and `/legal`, plus `/robots.txt` and `/sitemap.xml`. The landing page and these pages are rendered on the server, so they can be read without JavaScript.
 
 The legal pages describe what the software stores. Name yourself as the operator and give a contact address for support and deletion requests with these optional settings. Add them as secrets so that deployments from your repository keep them:
 
@@ -199,7 +199,11 @@ npx wrangler secret put OPERATOR_NAME   # for example "Jane Doe"
 npx wrangler secret put CONTACT_EMAIL   # for example "privacy@example.com"
 ```
 
-Without them, the pages refer to "the person who runs" the instance's host. Review the policy and terms before offering your instance to other people: you are responsible for how it handles their data.
+For the legal notice (`/legal`), also set `OPERATOR_REGISTRATION` (legal form, share capital and registration number), `OPERATOR_ADDRESS`, and `PUBLICATION_DIRECTOR`. Without them, the pages refer to "the person who runs" the instance's host.
+
+### Data retention
+
+A daily cron trigger deletes accounts that have not been used for 365 days: no sign-in and no token issued or refreshed for a connected agent. Deleting an account removes its encrypted record, its address index entry, and every OAuth grant and token issued for it. Accounts saved before this existed start their year on the first run. The same job deletes keys left by earlier versions that no code reads (`mail:account-vault:v2:*`, `mail:account-index:v2:*`, `mail:account-email-index:v2:*`). Review the policy and terms before offering your instance to other people: you are responsible for how it handles their data.
 
 ### Listing in the MCP Registry
 

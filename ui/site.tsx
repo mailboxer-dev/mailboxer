@@ -29,6 +29,7 @@ export function SiteFooter({ host }: { host: string }) {
         <a href="/support" className={linkClass}>Support</a>
         <a href="/privacy" className={linkClass}>Privacy</a>
         <a href="/terms" className={linkClass}>Terms</a>
+        <a href="/legal" className={linkClass}>Legal notice</a>
       </nav>
     </footer>
   );

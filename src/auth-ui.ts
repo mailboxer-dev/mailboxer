@@ -99,12 +99,18 @@ export interface NoticePageModel {
   next: string;
 }
 
-export type DocumentSlug = "docs" | "privacy" | "terms" | "support";
+export type DocumentSlug = "docs" | "privacy" | "terms" | "support" | "legal";
 
 /** Who runs this instance, from the optional OPERATOR_NAME and CONTACT_EMAIL variables. */
 export interface InstanceOperator {
   name?: string;
   email?: string;
+  /** Legal form, share capital and registration, for example "SAS with share capital of €1,000, RCS Lyon 981 365 760". */
+  registration?: string;
+  /** Registered office address. */
+  address?: string;
+  /** Person legally responsible for the site's content (directeur de la publication). */
+  publicationDirector?: string;
 }
 
 /**

@@ -1,9 +1,11 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
-import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
+import { getOAuthApi, OAuthProvider, type OAuthProviderOptions } from "@cloudflare/workers-oauth-provider";
+import { env as workerEnv } from "cloudflare:workers";
 import { credentialAuthHandler } from "./auth";
 import { logFailure } from "./diagnostics";
 import { READINESS_PATH, readinessResponse } from "./health";
 import { serveMcpRequest } from "./mcp-endpoint";
+import { sweepInactiveAccounts, touchAccountActivity } from "./retention";
 import { logEvent, recordMetric, routeBucket } from "./telemetry";
 import { restrictPropsToTokenScope, RESOURCE_SCOPES, type AppEnv, type AuthProps } from "./types";
 
@@ -13,7 +15,7 @@ export class MailMcpApi extends WorkerEntrypoint<AppEnv, AuthProps> {
   }
 }
 
-const oauthProvider = new OAuthProvider<AppEnv>({
+const oauthOptions: OAuthProviderOptions<AppEnv> = {
   apiRoute: "/mcp",
   apiHandler: MailMcpApi,
   defaultHandler: credentialAuthHandler,
@@ -23,16 +25,20 @@ const oauthProvider = new OAuthProvider<AppEnv>({
   scopesSupported: [...RESOURCE_SCOPES, "offline_access"],
   allowPlainPKCE: false,
   refreshTokenTTL: 30 * 24 * 60 * 60,
-  tokenExchangeCallback: async ({ props, requestedScope }) => ({
-    accessTokenProps: restrictPropsToTokenScope(props, requestedScope),
-  }),
+  tokenExchangeCallback: async ({ props, requestedScope, userId }) => {
+    // Every token issue or refresh counts as use for the inactivity purge.
+    await touchAccountActivity(workerEnv as AppEnv, userId);
+    return { accessTokenProps: restrictPropsToTokenScope(props, requestedScope) };
+  },
   clientIdMetadataDocumentEnabled: true,
   resourceMetadata: {
     scopes_supported: [...RESOURCE_SCOPES],
     bearer_methods_supported: ["header"],
     resource_name: "Email MCP server with Mail, Calendar, and Contacts access",
   },
-});
+};
+
+const oauthProvider = new OAuthProvider<AppEnv>(oauthOptions);
 
 /**
  * Records one low-cardinality metric and log line per HTTP request, and serves the
@@ -77,5 +83,9 @@ export async function instrumentedFetch(
 export default {
   fetch(request: Request, env: AppEnv, ctx: ExecutionContext): Promise<Response> {
     return instrumentedFetch(request, env, ctx);
+  },
+  /** Daily: delete accounts unused for a year, and data no code reads any more. */
+  async scheduled(_controller: ScheduledController, env: AppEnv): Promise<void> {
+    await sweepInactiveAccounts(env, getOAuthApi(oauthOptions, env));
   },
 };
