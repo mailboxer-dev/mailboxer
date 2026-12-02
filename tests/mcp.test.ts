@@ -2,7 +2,6 @@ import { createMcpHandler } from "agents/mcp/server";
 import { describe, expect, it, vi } from "vitest";
 import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { commitAccountDraft, newAccountDraft } from "../src/accounts";
-import { storeMailCredentials } from "../src/credentials";
 import { createMailServer, TOOL_NAMES } from "../src/mail-server";
 import type { AppEnv, MailAuthProps } from "../src/types";
 
@@ -126,7 +125,6 @@ describe("stateless MCP handler", () => {
     const environment = testEnv(kv as unknown as KVNamespace);
     const configured = {
       accountId: "acct_aaaaaaaaaaaaaaaaaaaaaa",
-      label: "Personal",
       preset: "icloud" as const,
       address: "owner@icloud.com",
       capabilities: { mail: true, calendar: true, contacts: true },
@@ -147,7 +145,7 @@ describe("stateless MCP handler", () => {
     const record = await commitAccountDraft(environment, newAccountDraft(configured));
     const accountProps = { userId: record.userId, accountVersion: 3 as const, scopes: ["mail.read", "calendar.read", "contacts.read"] };
     const handler = createMcpHandler(
-      () => createMailServer(environment, accountProps),
+      () => createMailServer(environment, accountProps, { connection: "work" }),
       { route: "/mcp", legacy: "stateless", authContext: { props: { ...accountProps } } },
     );
     const listing = await sseJson(await rpc(handler, { jsonrpc: "2.0", id: 20, method: "tools/list", params: {} }, environment)) as {
@@ -164,19 +162,36 @@ describe("stateless MCP handler", () => {
       params: { name: "get_account", arguments: {} },
     }, environment);
     const result = await sseJson(response) as { result?: { content?: Array<{ text?: string }> } };
-    const value = JSON.parse(result.result?.content?.[0]?.text ?? "{}") as { accountId?: string; label?: string };
+    const value = JSON.parse(result.result?.content?.[0]?.text ?? "{}") as { accountId?: string; address?: string; connection?: string };
     expect(value.accountId).toBe(configured.accountId);
-    expect(value.label).toBe("Personal");
+    expect(value.address).toBe("owner@icloud.com");
+    expect(value.connection).toBe("work");
+    expect(value).not.toHaveProperty("label");
     expect(JSON.stringify(value)).not.toContain("app-password");
   });
 
   it("invokes a DAV tool through the stateless handler with the encrypted credential record", async () => {
     const kv = new MemoryKv();
     const environment = testEnv(kv as unknown as KVNamespace);
-    const draft = (await import("../src/accounts")).findAccountDraftByEmail;
-    await storeMailCredentials(environment, { email: "owner@icloud.com", imapUser: "owner", appPassword: "app-password" });
-    const saved = await draft(environment, "owner@icloud.com");
-    const record = await commitAccountDraft(environment, saved!);
+    const record = await commitAccountDraft(environment, newAccountDraft({
+      accountId: "acct_bbbbbbbbbbbbbbbbbbbbbb",
+      preset: "icloud",
+      address: "owner@icloud.com",
+      capabilities: { mail: true, calendar: true, contacts: true },
+      config: {
+        email: "owner@icloud.com",
+        imapUser: "owner",
+        password: "app-password",
+        imapHost: "imap.mail.me.com",
+        imapPort: 993,
+        imapTlsMode: "implicit",
+        smtpHost: "smtp.mail.me.com",
+        smtpPort: 587,
+        smtpTlsMode: "starttls",
+        smtpUser: "owner@icloud.com",
+        smtpPassword: "app-password",
+      },
+    }));
     const userProps: MailAuthProps = { userId: record.userId, accountVersion: 3, scopes: ["calendar.read"] };
     const responses = [
       new Response(`<d:multistatus xmlns:d="DAV:"><d:response><d:href>/principal/</d:href><d:propstat><d:prop><d:current-user-principal><d:href>/principal/</d:href></d:current-user-principal></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`),

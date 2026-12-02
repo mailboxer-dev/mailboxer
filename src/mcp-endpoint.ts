@@ -9,6 +9,7 @@ import {
   watchMailbox,
   type MailboxSubscription,
 } from "./mail-events";
+import { connectionNameFromPath, MCP_ROUTE } from "./connections";
 import { createMailServer } from "./mail-server";
 import { publicError } from "./mcp-helpers";
 import { MAX_MCP_REQUEST_BYTES, readMcpRequestBody } from "./mcp-handler";
@@ -32,13 +33,15 @@ export async function serveMcpRequest(
   ctx: ExecutionContext,
   options: McpEndpointOptions = {},
 ): Promise<Response> {
+  const connection = connectionNameFromPath(new URL(incoming.url).pathname);
+  if (connection === undefined) return new Response("Not Found", { status: 404 });
   const body = await readMcpRequestBody(incoming);
   if (body instanceof Response) return body;
   const request = body ? body.request : incoming;
   const handler = createMcpHandler(
-    ({ era }) => createMailServer(env, props, { resourceSubscriptions: era === "modern" }),
+    ({ era }) => createMailServer(env, props, { resourceSubscriptions: era === "modern", connection }),
     {
-      route: "/mcp",
+      route: connection ? `${MCP_ROUTE}/${connection}` : MCP_ROUTE,
       legacy: "stateless",
       authContext: { props: { ...props } },
       maxRequestBodySize: MAX_MCP_REQUEST_BYTES,

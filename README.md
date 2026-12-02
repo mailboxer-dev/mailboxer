@@ -4,20 +4,16 @@
 
 mailboxer connects your email, calendars, contacts, and reminders to any agent through an always-on MCP. It is designed for people who want to use their own accounts without deploying and configuring several separate services. iCloud works out of the box, and mailboxer automatically discovers standard IMAP, SMTP, CalDAV, and CardDAV settings for other providers when available.
 
-Each MCP connection authorizes one account. To connect personal and work accounts, add this same `/mcp` URL under separate connection names and sign in to each account independently. Tools always use the account authorized for their connection; `get_account` returns its identity and available services.
-
-For Pi's built-in MCP support:
+Each MCP connection serves one email account. Connect the first one at `/mcp`. For each other account, add a connection at a named address such as `/mcp/work` or `/mcp/personal` (lowercase letters, digits and dashes) and sign in to that account. Some clients, including Claude, refuse or silently drop a second connection with the same URL, so a distinct path is what lets them keep both. Tools always use the account signed in on their connection; `get_account` returns its address, the connection name, and the available services.
 
 ```bash
-pi mcp add mailboxer-personal --url https://YOUR-WORKER/mcp
-pi mcp login mailboxer-personal
-pi mcp add mailboxer-work --url https://YOUR-WORKER/mcp
+pi mcp add mailboxer --url https://YOUR-WORKER/mcp
+pi mcp login mailboxer
+pi mcp add mailboxer-work --url https://YOUR-WORKER/mcp/work
 pi mcp login mailboxer-work
 ```
 
-Pi stores separate OAuth credentials for each name and URL. For other clients, create separate connections to the same endpoint using their connection settings.
-
-**Upgrading from multi-account support:** existing OAuth connections must reconnect. Sign in to each account separately; saved credentials remain available during sign-in, but sibling accounts are never included in the new connection. Existing vault records are retained for reconnecting remaining accounts. `list_accounts` is replaced by `get_account`, and resource tools no longer accept `accountId`. Register separate connections for any workflows that previously selected several accounts.
+Signing in always takes the account's current password (for iCloud, any valid app-specific password) and checks it live against the mail servers. Use a new one to reconnect after revoking or forgetting the old one: it replaces the stored password for every connection to that account.
 
 ## Mail events
 

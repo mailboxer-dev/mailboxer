@@ -1,5 +1,5 @@
 export type AccountFormTarget = "start";
-export type AccountFormStep = "email" | "password" | "new-password" | "config";
+export type AccountFormStep = "email" | "password" | "config";
 export type AccountPreset = "icloud" | "custom";
 export type TlsMode = "implicit" | "starttls";
 
@@ -12,7 +12,6 @@ export function detectAccountPreset(address: string): AccountPreset {
 
 export interface AccountFormModel {
   preset: AccountPreset;
-  label: string;
   address: string;
   services: {
     mail: boolean;
@@ -61,6 +60,8 @@ interface AuthPageBase {
   redirectHost?: string;
   /** OAuth scopes the client asked for, such as `mail.write`. */
   scopes?: string[];
+  /** Name of the connection being set up, from an `/mcp/<name>` address. */
+  connection?: string;
   title: string;
   message?: {
     kind: "error" | "status";

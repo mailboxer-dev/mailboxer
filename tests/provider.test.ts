@@ -38,4 +38,20 @@ describe("OAuth provider discovery", () => {
       code_challenge_methods_supported: ["S256"],
     });
   });
+
+  it("treats each /mcp/<name> address as its own protected resource", async () => {
+    const unauthorized = await worker.fetch(new Request("https://mcp.example/mcp/work"), env, context);
+    expect(unauthorized.status).toBe(401);
+    expect(unauthorized.headers.get("WWW-Authenticate")).toContain("oauth-protected-resource/mcp/work");
+
+    const protectedResource = await worker.fetch(
+      new Request("https://mcp.example/.well-known/oauth-protected-resource/mcp/work"),
+      env,
+      context,
+    );
+    expect(await protectedResource.json()).toMatchObject({
+      resource: "https://mcp.example/mcp/work",
+      authorization_servers: ["https://mcp.example"],
+    });
+  });
 });
