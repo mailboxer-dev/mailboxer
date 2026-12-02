@@ -36,15 +36,74 @@ While the stream is open, the Worker keeps one IMAP IDLE connection per subscrib
 
 ## Deploy it yourself
 
-Deploy mailboxer to your own Cloudflare account with the button below. Cloudflare provisions the Worker and its private storage; you only need to provide a unique encryption secret. Email credentials are added later through mailboxer’s sign-in page and are never committed to the repository.
+Deploy mailboxer to your own Cloudflare account with the button below. Cloudflare copies this repository to your GitHub or GitLab account, creates the Worker and its storage, and asks for one value: the encryption key. Email credentials are added later through mailboxer's sign-in page and are never committed to the repository.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mailboxer-dev/mailboxer)
+
+When the button asks for `MAIL_CREDENTIALS_ENCRYPTION_KEY`, paste the output of `openssl rand -hex 32`. Everything else has a working default.
+
+### What you need
+
+- A Cloudflare account. The Workers Free plan is enough to sign in and use the tools. [Mail events](#mail-events) keep a stream open, and the Free plan's 10 ms CPU limit per request ends those streams after roughly 15 to 20 minutes; on Workers Paid they stay open for a few milliseconds of CPU per 10 minutes.
+- A GitHub or GitLab account for the copy of the repository that the button creates. Pushing to it redeploys the Worker.
+- Nothing else: no database, no domain, no email provider account. The Worker is reachable at `https://<worker-name>.<your-subdomain>.workers.dev` until you add a [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
+
+### Settings
+
+Secrets are set in the Cloudflare dashboard (**Workers & Pages > your Worker > Settings > Variables and Secrets**, type **Secret**) or with `npx wrangler secret put NAME`. Secrets survive later deployments from your repository; plain-text variables set in the dashboard do not, so always use the **Secret** type.
+
+| Name | Required | What it does |
+| --- | --- | --- |
+| `MAIL_CREDENTIALS_ENCRYPTION_KEY` | Yes | Encrypts stored mail passwords and signs sign-in state. At least 32 characters; generate it with `openssl rand -hex 32`. Changing it makes every stored password unreadable, so each account then has to sign in again. |
+| `OPERATOR_NAME` | No | Your name or your organisation's, shown as the operator on the privacy, terms and support pages. |
+| `CONTACT_EMAIL` | No | Address for support, privacy and deletion requests, shown on the same pages. |
+| `OPERATOR_REGISTRATION` | No | Legal form, share capital and registration number, shown on the legal notice at `/legal`. |
+| `OPERATOR_ADDRESS` | No | Registered office, shown on the legal notice. |
+| `PUBLICATION_DIRECTOR` | No | Publication director, shown on the legal notice. |
+| `MCP_REGISTRY_AUTH` | No | Only for a public listing in the MCP Registry, see [below](#listing-in-the-mcp-registry). |
+| `OPENAI_APPS_CHALLENGE` | No | Only for publishing an app in ChatGPT: the domain verification token OpenAI gives you, served at `/.well-known/openai-apps-challenge`. |
+
+Bindings are declared in `wrangler.jsonc` and created on the first deployment; there is nothing to set up by hand.
+
+| Binding | Required | What it is |
+| --- | --- | --- |
+| `OAUTH_KV` | Yes | KV namespace for OAuth grants and encrypted account settings. |
+| `METRICS` | No | Workers Analytics Engine dataset `mailboxer_metrics`, see [Observability](#observability-and-monitoring). Without it, no metrics are written. |
+| `AUTH_RATE_LIMITER` | No | Workers Rate Limiting, 30 sign-in actions per minute per IP. Without it, only the per-address lockout applies. Rate limit namespaces are shared by every Worker in the account, so give each mailboxer instance on the same account its own `namespace_id`. |
+| `CF_VERSION_METADATA` | No | The deployed version ID, reported by `/health/ready` and in logs. |
+
+### Check the deployment
+
+1. Open `https://YOUR-WORKER/health/ready`. It answers `"status":"ok"` when the KV namespace and the encryption key are in place, and HTTP 503 with the failing check otherwise. A missing or too short key shows as `"encryptionKey":{"ok":false,"error":"not_configured"}`: set the secret, then open the page again.
+2. Open `https://YOUR-WORKER/`: the landing page shows the MCP address of your instance.
+3. Add `https://YOUR-WORKER/mcp` to your agent and sign in with your email address and an app password. The privacy, terms and support pages at `/privacy`, `/terms` and `/support` name you once `OPERATOR_NAME` and `CONTACT_EMAIL` are set.
+
+### Deploy from the command line
+
+Without the button, clone this repository and deploy it with Wrangler. Wrangler creates the KV namespace and the other resources on the first deployment.
+
+```sh
+git clone https://github.com/mailboxer-dev/mailboxer.git
+cd mailboxer
+npm ci
+npx wrangler login
+npx wrangler deploy
+openssl rand -hex 32 | npx wrangler secret put MAIL_CREDENTIALS_ENCRYPTION_KEY
+```
+
+To try it locally first, copy `.dev.vars.example` to `.dev.vars`, fill in the key, and run `npm run dev`. The local instance listens on `http://localhost:8787`.
 
 ### Upgrading your installation
 
 The [Deploy to Cloudflare button documentation](https://developers.cloudflare.com/workers/platform/deploy-buttons/) explains how the button creates a user-owned repository and connects it to Cloudflare. That repository is the source of truth for your installation. Sync updates from `mailboxer-dev/mailboxer`, review them, and update the production branch; the existing [Cloudflare Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) integration then builds and deploys the Worker.
 
 The examples below assume that the installation repository and its production branch are named `main`. Replace `main` if you use a different production branch.
+
+#### Changes that need action
+
+Most updates need nothing beyond the merge. These ones do:
+
+- **December 2026.** Sign-in records written before October 2026 are no longer read: accounts connected that long ago have to sign in again, once, and old connections ask the agent to reconnect. The update also adds the `METRICS` and `AUTH_RATE_LIMITER` bindings, which are created on deployment, and the optional `OPERATOR_NAME` and `CONTACT_EMAIL` secrets, which you should set before others use your instance (see [Settings](#settings)). Accounts other than the first are now connected at `/mcp/<name>`, for example `/mcp/work`.
 
 #### Manual upgrade
 
@@ -192,24 +251,17 @@ The validation job is read-only and does not persist GitHub credentials while it
 
 Every instance serves its own documentation, privacy policy, terms, support and legal notice pages at `/docs`, `/privacy`, `/terms`, `/support`, and `/legal`, plus `/robots.txt` and `/sitemap.xml`. The landing page and these pages are rendered on the server, so they can be read without JavaScript.
 
-The legal pages describe what the software stores. Name yourself as the operator and give a contact address for support and deletion requests with these optional settings. Add them as secrets so that deployments from your repository keep them:
-
-```sh
-npx wrangler secret put OPERATOR_NAME   # for example "Jane Doe"
-npx wrangler secret put CONTACT_EMAIL   # for example "privacy@example.com"
-```
-
-For the legal notice (`/legal`), also set `OPERATOR_REGISTRATION` (legal form, share capital and registration number), `OPERATOR_ADDRESS`, and `PUBLICATION_DIRECTOR`. Without them, the pages refer to "the person who runs" the instance's host.
+The legal pages describe what the software stores. Set `OPERATOR_NAME` and `CONTACT_EMAIL` (see [Settings](#settings)) to name yourself as the operator and give an address for support and deletion requests. For the legal notice at `/legal`, also set `OPERATOR_REGISTRATION`, `OPERATOR_ADDRESS` and `PUBLICATION_DIRECTOR`. Without them, the pages refer to "the person who runs" the instance's host and show no contact address. Review the policy and terms before offering your instance to other people: you are responsible for how it handles their data.
 
 ### Data retention
 
 People can delete their saved account themselves, effective at once. The `/delete-account` page asks for the address and the password that works for it today, finds the servers for that address the same way sign-in does, and logs in to the IMAP server to check it; the saved password and saved servers are never used. It then deletes every record saved for that address, found through a keyed-hash address index (`mail:account-address:v1:*`, one key per record), and revokes their grants. Records saved before that index existed are indexed by the scheduled sweep's first full pass. From a connected agent, the `delete_account` tool deletes the connection's own record after the agent passes the connected address as confirmation.
 
-A daily cron trigger deletes accounts that have not been used for 365 days: no sign-in and no token issued or refreshed for a connected agent. Deleting an account removes its encrypted record, its address index entry, and every OAuth grant and token issued for it. Accounts saved before this existed start their year on the first run. The same job deletes keys left by earlier versions that no code reads (`mail:account-vault:v2:*`, `mail:account-index:v2:*`, `mail:account-email-index:v2:*`). Review the policy and terms before offering your instance to other people: you are responsible for how it handles their data.
+A daily cron trigger deletes accounts that have not been used for 365 days: no sign-in and no token issued or refreshed for a connected agent. Deleting an account removes its encrypted record, its address index entry, and every OAuth grant and token issued for it. Accounts saved before this existed start their year on the first run. The same job deletes keys left by earlier versions that no code reads (`mail:account-vault:v2:*`, `mail:account-index:v2:*`, `mail:account-email-index:v2:*`).
 
 ### Listing in the MCP Registry
 
-`server.json` describes the hosted instance at `mailboxer.dev` for the [official MCP Registry](https://modelcontextprotocol.io/registry/about), under the `dev.mailboxer/*` namespace. Publishing proves ownership of the domain over HTTP:
+Self-hosted instances do not need this. `server.json` describes the hosted instance at `mailboxer.dev` for the [official MCP Registry](https://modelcontextprotocol.io/registry/about), under the `dev.mailboxer/*` namespace. Publishing proves ownership of the domain over HTTP:
 
 1. Generate a key pair: `openssl genpkey -algorithm Ed25519 -out key.pem`, and keep `key.pem` out of the repository.
 2. Set the public record as a secret: `npx wrangler secret put MCP_REGISTRY_AUTH` with the value `v=MCPv1; k=ed25519; p=<PUBLIC_KEY>`, where `<PUBLIC_KEY>` is `openssl pkey -in key.pem -pubout -outform DER | tail -c 32 | base64`. The Worker then serves it at `/.well-known/mcp-registry-auth`.

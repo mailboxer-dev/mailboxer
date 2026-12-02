@@ -7,7 +7,7 @@ import { GUIDE_PATHS } from "../src/guides";
 import { decodeAuthPageModel, decodeUiPageModel, type AuthPageModel } from "../src/auth-ui";
 import { MailCredentialError } from "../src/credentials";
 import type { DiscoveredAccountSettings } from "../src/discovery/types";
-import { restrictMailPropsToTokenScope, type AppEnv, type StoredMailAccount } from "../src/types";
+import { restrictPropsToTokenScope, type AppEnv, type StoredMailAccount } from "../src/types";
 
 class MemoryKv {
   readonly values = new Map<string, string>();
@@ -252,22 +252,26 @@ describe("public onboarding routes", () => {
     const get = await authFetch(new Request("https://hosted.example/health"), oauthEnv(), context);
     expect(get.status).toBe(200);
     expect(get.headers.get("Content-Type")).toBe("application/json");
-    expect(await get.json()).toEqual({ name: "email-mcp", endpoint: "/mcp", status: "ok" });
+    expect(await get.json()).toEqual({ name: "mailboxer", version: "0.1.0", endpoint: "/mcp", status: "ok" });
 
     const head = await authFetch(new Request("https://hosted.example/health", { method: "HEAD" }), oauthEnv(), context);
     expect(head.status).toBe(200);
     expect(await head.text()).toBe("");
   });
 
-  it("serves the OpenAI Apps domain verification challenge", async () => {
+  it("serves the OpenAI Apps domain verification challenge only when it is configured", async () => {
     const authFetch = authFetchFor();
     const path = "/.well-known/openai-apps-challenge";
-    const get = await authFetch(new Request(`https://hosted.example${path}`), oauthEnv(), context);
+    const missing = await authFetch(new Request(`https://hosted.example${path}`), oauthEnv(), context);
+    expect(missing.status).toBe(404);
+
+    const env = { ...oauthEnv(), OPENAI_APPS_CHALLENGE: " challenge-token\n" } as AppEnv;
+    const get = await authFetch(new Request(`https://hosted.example${path}`), env, context);
     expect(get.status).toBe(200);
     expect(get.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
-    expect(await get.text()).toBe("wsetZFtnQmQTZWCkDGGthIkRpBFDj9yOks1V3O2yPO8");
+    expect(await get.text()).toBe("challenge-token");
 
-    const head = await authFetch(new Request(`https://hosted.example${path}`, { method: "HEAD" }), oauthEnv(), context);
+    const head = await authFetch(new Request(`https://hosted.example${path}`, { method: "HEAD" }), env, context);
     expect(head.status).toBe(200);
     expect(await head.text()).toBe("");
   });
@@ -400,7 +404,8 @@ describe("public onboarding routes", () => {
   it("returns method errors for public routes without changing the unknown-route contract", async () => {
     const authFetch = authFetchFor();
     for (const path of ["/", "/docs", "/privacy", "/terms", "/support", "/legal", "/connect", "/connect/icloud", "/fr/connecter/sfr", "/robots.txt", "/sitemap.xml", "/agent-setup/prompt.md", "/llms.txt", "/.well-known/openai-apps-challenge", "/health"]) {
-      const response = await authFetch(new Request(`https://hosted.example${path}`, { method: "POST" }), oauthEnv(), context);
+      const env = { ...oauthEnv(), OPENAI_APPS_CHALLENGE: "challenge-token" } as AppEnv;
+      const response = await authFetch(new Request(`https://hosted.example${path}`, { method: "POST" }), env, context);
       expect(response.status).toBe(405);
       expect(response.headers.get("Allow")).toBe("GET, HEAD");
       expect(await response.text()).toBe("Method not allowed");
@@ -414,11 +419,11 @@ describe("public onboarding routes", () => {
 
 describe("single-account OAuth authorization", () => {
   it("narrows single-account and legacy props to the access token scope", () => {
-    expect(restrictMailPropsToTokenScope(
+    expect(restrictPropsToTokenScope(
       { userId: "usr_test", accountVersion: 3, scopes: ["mail.read", "mail.write"] },
       ["mail.read", "offline_access"],
     )).toEqual({ userId: "usr_test", accountVersion: 3, scopes: ["mail.read"] });
-    expect(restrictMailPropsToTokenScope(
+    expect(restrictPropsToTokenScope(
       { userId: "icloud-test", credentialId: "icloud-test", scopes: ["mail.read"] },
       ["mail.read"],
     )).toEqual({ userId: "icloud-test", credentialId: "icloud-test", scopes: ["mail.read"] });

@@ -1,5 +1,9 @@
 import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 
+/** MCP server identity. Keep SERVER_VERSION in step with package.json and server.json (a test checks). */
+export const SERVER_NAME = "mailboxer";
+export const SERVER_VERSION = "0.1.0";
+
 export const MAIL_SCOPES = ["mail.read", "mail.write"] as const;
 export type MailScope = (typeof MAIL_SCOPES)[number];
 
@@ -32,7 +36,6 @@ export function restrictPropsToTokenScope(props: unknown, scopes: string[]): Aut
   return { userId, ...(accountVersion ? { accountVersion } : {}), ...(credentialId ? { credentialId } : {}), scopes: resourceScopes };
 }
 
-export const restrictMailPropsToTokenScope = restrictPropsToTokenScope;
 
 /** Telemetry bindings are optional so installations without them keep working. */
 export type AppEnv = Omit<Env, "METRICS" | "CF_VERSION_METADATA" | "AUTH_RATE_LIMITER"> & {
@@ -54,6 +57,8 @@ export type AppEnv = Omit<Env, "METRICS" | "CF_VERSION_METADATA" | "AUTH_RATE_LI
   PUBLICATION_DIRECTOR?: string;
   /** Optional `v=MCPv1; k=…; p=…` record proving domain ownership to the official MCP Registry. */
   MCP_REGISTRY_AUTH?: string;
+  /** Optional OpenAI Apps domain verification token, served at /.well-known/openai-apps-challenge. */
+  OPENAI_APPS_CHALLENGE?: string;
 };
 
 export type OAuthEnv = AppEnv & { OAUTH_PROVIDER: OAuthHelpers };

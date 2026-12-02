@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { detectAccountPreset } from "./auth-ui";
-import { getCredentialsEncryptionSecret, getMailConfig } from "./config";
+import { getCredentialsEncryptionSecret, icloudMailConfig } from "./config";
 import { verifyMailCredentials } from "./credentials";
 import { DavClient } from "./dav/client";
 import { logFailure } from "./diagnostics";
@@ -340,7 +340,7 @@ export async function verifyAccountSubmission(
         } : {}),
       },
     );
-    config = getMailConfig(env, verified);
+    config = icloudMailConfig(verified);
     davConfig = ICLOUD_DAV_CONFIG;
   } else {
     config = customConfig(submission);
@@ -523,7 +523,7 @@ export async function verifyMailboxOwner(
       ["mail.read"],
       { imapOpen: dependencies.imapOpen },
     );
-    return { preset, address, config: getMailConfig(env, verified) };
+    return { preset, address, config: icloudMailConfig(verified) };
   }
   if (!proof.mail) throw new AccountError("We couldn't find the incoming mail server for this address");
   const config = customConfig({

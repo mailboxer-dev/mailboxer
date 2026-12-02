@@ -1,6 +1,13 @@
-# Signs OAuth authorization state and derives the encryption key for the
-# encrypted multi-account credential vault in the shared OAUTH_KV namespace.
-# Account credentials, including custom IMAP/SMTP credentials, are entered
-# through the /authorize page and are not configured in this file.
+# Required. Encrypts stored mail passwords and signs sign-in state in the
+# OAUTH_KV namespace. Mail credentials are entered on the /authorize page,
+# never in this file. Changing the key makes stored passwords unreadable,
+# so every account then has to sign in again.
 # Generate with: openssl rand -hex 32
 MAIL_CREDENTIALS_ENCRYPTION_KEY=
+
+# Optional settings, set in production with `npx wrangler secret put NAME`
+# (see "Settings" in the README):
+# OPERATOR_NAME        your name, shown on the privacy, terms and support pages
+# CONTACT_EMAIL        address for support, privacy and deletion requests
+# MCP_REGISTRY_AUTH    only for a public listing in the MCP Registry
+# OPENAI_APPS_CHALLENGE only for publishing an app in ChatGPT
