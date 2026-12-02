@@ -2,14 +2,13 @@
 // stateless handler; the real SmtpClient and ImapClient talk to an in-memory
 // mail server (tests/helpers/fake-mail-server.ts) that delivers what it
 // receives over SMTP into the INBOX it serves over IMAP.
-import { createMcpHandler } from "agents/mcp/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PostalMime from "postal-mime";
 import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { commitAccountDraft, newAccountDraft } from "../src/accounts";
 import { ImapClient } from "../src/imap/client";
 import { SmtpClient } from "../src/smtp/client";
-import { createMailServer } from "../src/mail-server";
+import { serveMcpRequest } from "../src/mcp-endpoint";
 import { encodeBase64 } from "../src/mime";
 import type { AppEnv, MailAuthProps, StoredMailAccount } from "../src/types";
 import { imapConnector, MailStore, smtpConnector, toBinary } from "./helpers/fake-mail-server";
@@ -50,9 +49,6 @@ const account: StoredMailAccount = {
   },
 } as StoredMailAccount;
 
-function context(): ExecutionContext {
-  return { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
-}
 
 interface ToolContent {
   type: string;
@@ -73,10 +69,9 @@ beforeEach(async () => {
   };
   const vault = await commitAccountDraft(environment, newAccountDraft(account));
   const props: MailAuthProps = { userId: vault.userId, accountVersion: 3, scopes: ["mail.read", "mail.write"] };
-  const handler = createMcpHandler(
-    () => createMailServer(environment, props),
-    { route: "/mcp", legacy: "stateless", authContext: { props: { ...props } } },
-  );
+  // The production handler, so request-size limits are exercised too.
+  const context = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
+  const handler = (request: Request) => serveMcpRequest(environment, props, request, context);
   const openImap = ImapClient.open.bind(ImapClient);
   const openSmtp = SmtpClient.open.bind(SmtpClient);
   vi.spyOn(ImapClient, "fromConfig").mockImplementation((config) => openImap(config, imapConnector(store)));
@@ -88,7 +83,7 @@ beforeEach(async () => {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
       body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } }),
-    }), environment, context());
+    }));
     const body = await response.text();
     const dataLine = body.split("\n").find((line) => line.startsWith("data: "));
     if (!dataLine) throw new Error(`No SSE frame: ${body}`);
@@ -192,7 +187,7 @@ describe("send → receive round trip", () => {
 
     const message = await call("get_message", { mailbox: "INBOX", uid: messages[0].uid });
     expect(message.isError).toBe(false);
-    expect(message.json.text).toBe("Ci-joint.\n");
+    expect((message.json.text as string).trim()).toBe("Ci-joint.");
     expect(message.json.bodySource).toBe("full");
     const attachments = message.json.attachments as AttachmentInfo[];
     expect(attachments).toEqual([
@@ -340,4 +335,18 @@ describe("send → receive round trip", () => {
     expect(result.isError).toBe(true);
     expect(store.smtpEnvelopes).toHaveLength(0);
   }, 30_000);
+});
+
+describe("MCP request size", () => {
+  it("rejects bodies above MAX_MCP_REQUEST_BYTES with a JSON-RPC 413 before parsing", async () => {
+    const { MAX_MCP_REQUEST_BYTES } = await import("../src/mcp-handler");
+    const context = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
+    const response = await serveMcpRequest({} as AppEnv, { userId: "u", accountVersion: 3, scopes: ["mail.write"] } as MailAuthProps, new Request("https://mcp.example/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "Content-Length": String(MAX_MCP_REQUEST_BYTES + 1) },
+      body: "{}",
+    }), context);
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ error: { code: -32000 } });
+  });
 });

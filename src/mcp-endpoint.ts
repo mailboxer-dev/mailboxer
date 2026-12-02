@@ -11,6 +11,7 @@ import {
 } from "./mail-events";
 import { createMailServer } from "./mail-server";
 import { publicError } from "./mcp-helpers";
+import { MAX_MCP_REQUEST_BYTES, readMcpRequestBody } from "./mcp-handler";
 import { withSpan } from "./tracing";
 import type { AppEnv, AuthProps, MailConfig } from "./types";
 
@@ -27,16 +28,20 @@ export interface McpEndpointOptions {
 export async function serveMcpRequest(
   env: AppEnv,
   props: AuthProps,
-  request: Request,
+  incoming: Request,
   ctx: ExecutionContext,
   options: McpEndpointOptions = {},
 ): Promise<Response> {
+  const body = await readMcpRequestBody(incoming);
+  if (body instanceof Response) return body;
+  const request = body ? body.request : incoming;
   const handler = createMcpHandler(
     ({ era }) => createMailServer(env, props, { resourceSubscriptions: era === "modern" }),
     {
       route: "/mcp",
       legacy: "stateless",
       authContext: { props: { ...props } },
+      maxRequestBodySize: MAX_MCP_REQUEST_BYTES,
     },
   );
 
@@ -61,7 +66,7 @@ export async function serveMcpRequest(
       "url.path": new URL(request.url).pathname,
       "mcp.listen.mailbox_count": watched?.subscriptions.length,
     },
-    () => handler(request, env, ctx),
+    () => (body ? handler.fetch(request, { parsedBody: body.parsedBody }) : handler(request, env, ctx)),
   );
   if (!watched) return response;
   const { subscriptions, config } = watched;
