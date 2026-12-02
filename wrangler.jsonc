@@ -38,6 +38,16 @@
       "MAIL_CREDENTIALS_ENCRYPTION_KEY"
     ]
   },
+  "ratelimits": [
+    {
+      "name": "AUTH_RATE_LIMITER",
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 30,
+        "period": 60
+      }
+    }
+  ],
   "kv_namespaces": [
     {
       "binding": "OAUTH_KV"

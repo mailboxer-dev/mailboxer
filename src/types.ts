@@ -37,6 +37,8 @@ export const restrictMailPropsToTokenScope = restrictPropsToTokenScope;
 export type AppEnv = Env & {
   OAUTH_PROVIDER: OAuthHelpers;
   MAIL_CREDENTIALS_ENCRYPTION_KEY: string;
+  /** Optional Workers Rate Limiting binding for sign-in attempts. */
+  AUTH_RATE_LIMITER?: { limit(options: { key: string }): Promise<{ success: boolean }> };
 };
 
 export type OAuthEnv = AppEnv & { OAUTH_PROVIDER: OAuthHelpers };
