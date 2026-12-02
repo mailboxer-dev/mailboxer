@@ -485,6 +485,7 @@ describe("single-account OAuth authorization", () => {
     expect(model.kind).toBe("account-form");
     if (model.kind === "account-form") {
       expect(model.step).toBe("config");
+      expect(model.account.detected).toBe(true);
       expect(model.account.imap.host).toBe("imap.example.com");
       expect(model.account.smtp.host).toBe("smtp.example.com");
       expect(model.account.dav).toEqual({
@@ -496,6 +497,24 @@ describe("single-account OAuth authorization", () => {
     }
     expect(JSON.stringify(model)).not.toContain("account-password");
     expect(body).not.toContain("account-password");
+  });
+
+  it("shows the server fields openly when discovery finds nothing", async () => {
+    const environment = oauthEnv();
+    const authFetch = authFetchFor({
+      discoverAccountSettings: vi.fn(async () => { throw new Error("no settings"); }),
+      verifyAccountSubmission: vi.fn(async () => account()),
+    });
+    const authorize = await authFetch(new Request("https://mcp.example/authorize"), environment, context);
+    const { state, cookie } = stateAndCookie(authorize);
+    await authFetch(lookupForm(state, cookie, "person@example.com"), environment, context);
+
+    const model = await pageModel(await authFetch(discoverForm(state, cookie), environment, context));
+    expect(model.kind).toBe("account-form");
+    if (model.kind === "account-form") {
+      expect(model.step).toBe("config");
+      expect(model.account.detected).toBeUndefined();
+    }
   });
 
   it("connects immediately after verification and issues single-account props", async () => {
