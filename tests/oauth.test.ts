@@ -442,6 +442,32 @@ describe("single-account OAuth authorization", () => {
     });
   });
 
+  it("keeps services the person turned off when discovery finds them", async () => {
+    const discover = vi.fn(async (address: string) => discoveredSettings(address));
+    const verify = vi.fn(async (_env: AppEnv, submission: AccountSubmission) => ({
+      ...account(),
+      preset: "custom" as const,
+      label: submission.label,
+      address: submission.address,
+    }));
+    const environment = oauthEnv();
+    const authFetch = authFetchFor({ discoverAccountSettings: discover, verifyAccountSubmission: verify });
+    const authorize = await authFetch(new Request("https://mcp.example/authorize"), environment, context);
+    const { state, cookie } = stateAndCookie(authorize);
+    await authFetch(lookupForm(state, cookie, "person@example.com"), environment, context);
+
+    const response = await authFetch(post(state, cookie, {
+      action: "discover",
+      target: "start",
+      address: "person@example.com",
+      new_account_password: "account-password",
+      service_options_present: "1",
+      enable_mail: "1",
+    }), environment, context);
+    expect(response.status).toBe(302);
+    expect(verify.mock.calls[0]?.[1]).toMatchObject({ enableMail: true, enableCalendar: false, enableContacts: false });
+  });
+
   it("shows discovered settings after verification fails without returning the password", async () => {
     const environment = oauthEnv();
     const authFetch = authFetchFor({
@@ -565,6 +591,21 @@ describe("single-account OAuth authorization", () => {
     expect(final.status).toBe(401);
     expect(await final.json()).toEqual({ error: "Account verification failed too many times" });
     expect(final.headers.get("Set-Cookie")).toContain("Max-Age=0");
+  });
+
+  it("shows browsers a readable page instead of JSON when a sign-in link has expired", async () => {
+    const environment = oauthEnv();
+    const authFetch = authFetchFor();
+    const request = post("a".repeat(43), undefined, { action: "lookup", target: "start", address: "primary@icloud.com" });
+    request.headers.set("Accept", "text/html,application/xhtml+xml");
+    request.headers.set("Origin", "https://mcp.example");
+    request.headers.set("Sec-Fetch-Site", "same-origin");
+    const response = await authFetch(request, environment, context);
+    expect(response.status).toBe(400);
+    expect(response.headers.get("Content-Type")).toContain("text/html");
+    const body = await response.text();
+    const encoded = /data-page="([A-Za-z0-9_-]+)"/u.exec(body)?.[1] ?? "";
+    expect(decodeUiPageModel(encoded)).toMatchObject({ kind: "notice", title: "This sign-in link has expired" });
   });
 
   it("denies authorization and deletes OAuth state and account drafts", async () => {

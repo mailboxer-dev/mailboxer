@@ -1,55 +1,24 @@
-import { StrictMode, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  CalendarDays,
-  ContactRound,
-  Info,
-  Mail,
-} from "lucide-react";
 import type {
   AuthPageModel,
+  NoticePageModel,
   TlsMode,
   UiPageModel,
 } from "../src/auth-ui";
 import { decodeUiPageModel } from "../src/auth-ui";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  Field,
-  FieldContent,
-  FieldDescription,
-  FieldGroup,
-  FieldLabel,
-  FieldLegend,
-  FieldSet,
-} from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
-import { Switch } from "@/components/ui/switch";
+import { NumberBox, currentHost } from "@/components/postal";
 import { LandingPage } from "@/landing";
+import { cn } from "@/lib/utils";
 import "./styles.css";
 
 const previewModel: AuthPageModel = {
   version: 1,
   kind: "account-form",
-  title: "Connect mailboxer",
+  title: "Connect your email",
   clientName: "ChatGPT",
   redirectHost: "chatgpt.com",
+  scopes: ["mail.read", "mail.write", "calendar.read", "calendar.write", "contacts.read", "contacts.write"],
   state: "preview-state",
   target: "start",
   step: "email",
@@ -64,6 +33,8 @@ const previewModel: AuthPageModel = {
   },
 };
 
+type FormPage = Extract<AuthPageModel, { kind: "account-form" }>;
+
 function Hidden({ name, value }: { name: string; value: string }) {
   return <input type="hidden" name={name} value={value} />;
 }
@@ -71,407 +42,596 @@ function Hidden({ name, value }: { name: string; value: string }) {
 function ApplePasswordHelp({ includeWarning = false }: { includeWarning?: boolean }) {
   return (
     <>
-      Use an <a href="https://support.apple.com/102654" target="_blank" rel="noreferrer" className="font-medium text-foreground underline underline-offset-4">app-specific password</a> from your Apple Account{includeWarning ? ", not your usual Apple password" : ""}.
+      Use an <a href="https://support.apple.com/102654" target="_blank" rel="noreferrer" className="font-semibold text-ink underline">app-specific password</a> from your Apple Account{includeWarning ? ", not your usual Apple password" : ""}.
     </>
   );
 }
 
-function ClientNotice({ page }: { page: AuthPageModel }) {
+/* ---------- Printed form primitives ---------- */
+
+function FieldLabel({ htmlFor, children }: { htmlFor: string; children: React.ReactNode }) {
+  return <label htmlFor={htmlFor} className="block text-[15px] font-semibold">{children}</label>;
+}
+
+function Hint({ id, children }: { id?: string; children: React.ReactNode }) {
+  return <p id={id} className="mt-2 text-[14px] leading-[1.45] text-ink-soft">{children}</p>;
+}
+
+const ERROR_ID = "form-error";
+
+function describedBy(invalid: boolean | undefined, hintId: string | undefined): string | undefined {
+  return [invalid ? ERROR_ID : null, hintId].filter(Boolean).join(" ") || undefined;
+}
+
+function TextField({
+  id,
+  label,
+  hint,
+  className,
+  ...input
+}: React.ComponentProps<"input"> & { id: string; label: string; hint?: React.ReactNode }) {
   return (
-    <div className="mb-6 rounded-lg border bg-muted/40 px-4 py-3 text-sm leading-relaxed" data-testid="client-notice">
+    <div className={className}>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <input
+        id={id}
+        className="typed-field mt-1"
+        aria-describedby={describedBy(input["aria-invalid"] === true, hint ? `${id}-hint` : undefined)}
+        {...input}
+      />
+      {hint ? <Hint id={`${id}-hint`}>{hint}</Hint> : null}
+    </div>
+  );
+}
+
+function PasswordField({
+  id,
+  name,
+  label,
+  hint,
+  autoFocus,
+  placeholder,
+  invalid,
+}: {
+  id: string;
+  name: string;
+  label: string;
+  hint?: React.ReactNode;
+  autoFocus?: boolean;
+  placeholder?: string;
+  invalid?: boolean;
+}) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <div className="relative mt-1">
+        <input
+          id={id}
+          name={name}
+          type={visible ? "text" : "password"}
+          autoComplete="current-password"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          maxLength={256}
+          placeholder={placeholder}
+          autoFocus={autoFocus}
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy(invalid, hint ? `${id}-hint` : undefined)}
+          required
+          className="typed-field pr-16"
+        />
+        <button
+          type="button"
+          className="absolute top-1/2 right-0 -translate-y-1/2 px-2 py-1 text-[14px] font-semibold text-ink underline underline-offset-4 decoration-ink/40 hover:decoration-ink"
+          aria-controls={id}
+          aria-pressed={visible}
+          onClick={() => setVisible((value) => !value)}
+        >
+          {visible ? "Hide" : "Show"}
+        </button>
+      </div>
+      {hint ? <Hint id={`${id}-hint`}>{hint}</Hint> : null}
+    </div>
+  );
+}
+
+function SelectField({ id, name, label, value, onChange, options, hint }: {
+  hint?: React.ReactNode;
+  id: string;
+  name: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  options: ReadonlyArray<{ value: string; label: string }>;
+}) {
+  return (
+    <div>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <div className="relative mt-1">
+        <select id={id} name={name} value={value} onChange={(event) => onChange(event.target.value)} aria-describedby={hint ? `${id}-hint` : undefined} className="typed-field appearance-none pr-8 font-mono">
+          {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+        <svg aria-hidden="true" viewBox="0 0 12 8" className="pointer-events-none absolute top-1/2 right-1 h-2 w-3 -translate-y-1/2 text-ink"><path d="M1 1l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.75" /></svg>
+      </div>
+      {hint ? <Hint id={`${id}-hint`}>{hint}</Hint> : null}
+    </div>
+  );
+}
+
+function CheckRow({ id, name, label, description, checked, onChange }: {
+  id: string;
+  name: string;
+  label: string;
+  description?: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label htmlFor={id} className="flex cursor-pointer items-start gap-3 py-2.5">
+      <input id={id} name={name} value="1" type="checkbox" className="printed-check mt-0.5" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <span>
+        <span className="block text-[16px] font-semibold">{label}</span>
+        {description ? <span className="mt-0.5 block text-[14px] leading-[1.45] text-ink-soft">{description}</span> : null}
+      </span>
+    </label>
+  );
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <fieldset className="border-t border-ink/40 pt-6">
+      <legend className="float-left mb-4 w-full text-[17px] font-semibold">{title}</legend>
+      <div className="clear-both space-y-6">{children}</div>
+    </fieldset>
+  );
+}
+
+/* ---------- Frame ---------- */
+
+const CAPABILITIES: Record<"mail" | "calendar" | "contacts", { label: string; read: string; write: string }> = {
+  mail: { label: "Mail", read: "read and search your messages", write: "send, move, and delete messages" },
+  calendar: { label: "Calendar", read: "read your events", write: "create, change, and delete events" },
+  contacts: { label: "Contacts", read: "read your contacts", write: "add, change, and delete contacts" },
+};
+
+function Capabilities({ page }: { page: FormPage }) {
+  const scopes = page.scopes ?? [];
+  const rows = (Object.keys(CAPABILITIES) as Array<keyof typeof CAPABILITIES>).flatMap((service) => {
+    const read = scopes.includes(`${service}.read`);
+    const write = scopes.includes(`${service}.write`);
+    if (!read && !write) return [];
+    const capability = CAPABILITIES[service];
+    return [{ service, label: capability.label, text: [read ? capability.read : null, write ? capability.write : null].filter(Boolean).join(", and ") }];
+  });
+  if (rows.length === 0) return null;
+  return (
+    <div className="mt-6">
+      <p className="text-[15px] font-semibold">If you connect, {page.clientName} will be able to:</p>
+      <ul className="mt-2 space-y-1.5 text-[15px] leading-6">
+        {rows.map((row) => (
+          <li key={row.service} className="grid grid-cols-[6.5rem_1fr] gap-2">
+            <span className="font-semibold">{row.label}</span>
+            <span>{row.text}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const STEPS = ["Email", "Password", "Settings"] as const;
+
+function stepIndex(step: FormPage["step"]): number {
+  if (step === "email") return 0;
+  if (step === "config") return 2;
+  return 1;
+}
+
+function StepTrail({ step }: { step: FormPage["step"] }) {
+  const current = stepIndex(step);
+  return (
+    <ol aria-label="Sign-in steps" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[14px]">
+      {STEPS.map((label, index) => (
+        <li key={label} className="flex items-center gap-2" aria-current={index === current ? "step" : undefined}>
+          <NumberBox n={index + 1} active={index === current} done={index < current} />
+          <span className={index === current ? "font-semibold text-ink" : "text-ink-soft"}>
+            {label}
+            {index < current ? <span className="sr-only"> (done)</span> : null}
+            {step === "password" && index === 2 ? <span className="sr-only"> (skipped, settings are saved)</span> : null}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function CardShell({ wide = false, children }: { wide?: boolean; children: React.ReactNode }) {
+  return (
+    <div className="min-h-screen px-3 py-6 sm:px-6 sm:py-12">
+      <main className={cn("mx-auto w-full", wide ? "max-w-[40rem]" : "max-w-[34rem]")}>
+        <div className="mb-5 flex items-center justify-between px-1">
+          <img src="/mailboxer-logo.png" alt="mailboxer" className="h-8 w-auto" />
+          <span className="font-mono text-[13px] text-ink-soft">{currentHost()}</span>
+        </div>
+        <div className="postal-card px-3 pt-6 pb-3 sm:px-4 sm:pt-7 sm:pb-4">
+          <div className="print-frame px-5 py-7 sm:px-8 sm:py-9">{children}</div>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function ClientNotice({ page }: { page: FormPage }) {
+  return (
+    <div className="tape -mx-1 px-4 py-3 text-[14.5px] leading-[1.5]" data-testid="client-notice">
       <p>
-        <span className="font-semibold text-foreground">{page.clientName}</span>
-        {" is asking to access your account. After you connect, you'll be sent to "}
-        <span className="font-mono font-semibold text-foreground">{page.redirectHost ?? "the app"}</span>.
+        <span className="font-semibold">{page.clientName}</span>
+        {" is asking to use your mailbox. After you connect, you'll be sent to "}
+        <span className="font-mono font-bold">{page.redirectHost ?? "the app"}</span>.
       </p>
-      <p className="mt-1 text-muted-foreground">
-        App names are chosen by the app itself. Only continue if you started this from an app you trust and that address is where you expect to go.
+      <p className="mt-1 text-ink-soft">
+        Apps choose their own names. Only continue if you started this from an app you trust and that address is where you expect to go.
       </p>
     </div>
   );
 }
 
-function PageFrame({ page, children }: { page: AuthPageModel; children: React.ReactNode }) {
+function PageFrame({ page, children }: { page: FormPage; children: React.ReactNode }) {
   const description = page.step === "email"
-    ? "Start with the email address you want to connect."
+    ? "Enter the email address you want to connect."
     : page.step === "password"
-      ? `Enter the password for ${page.account.address} to connect this account.`
-      : `Finish setting up ${page.account.address}.`;
+      ? <>Enter the password you saved for <span className="font-mono font-bold text-ink">{page.account.address}</span>.</>
+      : page.step === "new-password"
+        ? <>Enter the password for <span className="font-mono font-bold text-ink">{page.account.address}</span>. mailboxer will find its settings.</>
+        : <>Check the settings for <span className="font-mono font-bold text-ink">{page.account.address}</span>.</>;
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-3xl items-center px-4 py-8 sm:px-6 sm:py-12">
-      <div className="w-full">
-        <header className="mb-6 px-1">
-          <img src="/mailboxer-logo.png" alt="mailboxer" className="h-10 w-auto shrink-0" />
-        </header>
-        <Card className="shadow-sm">
-          <CardHeader className="border-b">
-            <CardTitle className="text-2xl tracking-tight sm:text-3xl">{page.title}</CardTitle>
-            <CardDescription className="text-base">{description}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ClientNotice page={page} />
-            {page.message?.kind === "error" ? (
-              <Alert className="mb-6">
-                <Info aria-hidden="true" />
-                <AlertTitle>We couldn't continue</AlertTitle>
-                <AlertDescription>{page.message.text}</AlertDescription>
-              </Alert>
-            ) : null}
-            {children}
-          </CardContent>
-        </Card>
-        <p className="mt-4 px-1 text-center text-xs leading-relaxed text-muted-foreground">
-          Your sign-in details are encrypted. Your email, calendars, and contacts are read only when you ask for them.
-        </p>
+    <CardShell wide={page.step === "config"}>
+      <ClientNotice page={page} />
+      <div className="mt-7">
+        <StepTrail step={page.step} />
       </div>
-    </main>
+      <h1 className="mt-6 text-[2rem] leading-[1.1] font-bold tracking-[-0.025em] text-balance sm:text-[2.375rem]">{page.title}</h1>
+      <p className="mt-3 text-[16.5px] leading-7 text-ink-soft">{description}</p>
+      {page.step !== "config" ? <Capabilities page={page} /> : null}
+      {page.message ? (
+        <div
+          id={ERROR_ID}
+          role={page.message.kind === "error" ? "alert" : "status"}
+          className={cn(
+            "mt-6 border-[1.5px] px-4 py-3 text-[15px] leading-6",
+            page.message.kind === "error" ? "border-correction text-correction" : "border-ink/50 text-ink",
+          )}
+        >
+          {page.message.text}
+          {page.message.kind === "error" && page.step === "config" ? " For your security, enter your password again." : null}
+        </div>
+      ) : null}
+      <div className="mt-8">{children}</div>
+    </CardShell>
   );
 }
 
-function ServiceSwitch({
-  name,
-  title,
-  checked,
-  onChange,
-  icon: Icon,
-}: {
-  name: string;
-  title: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  icon: typeof Mail;
-}) {
-  const id = `service-${name}`;
+/* ---------- Submission ---------- */
+
+const PENDING_LABEL: Record<string, string> = {
+  lookup: "Looking up…",
+  unlock: "Checking your account…",
+  discover: "Finding your settings…",
+  verify: "Checking your account…",
+};
+
+/** Posts once, keeps the clicked button's value, and stamps the pending state. */
+function useSubmitOnce() {
+  const [pending, setPending] = useState<string | null>(null);
+  const sent = useRef(false);
+  const onSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    if (sent.current) {
+      event.preventDefault();
+      return;
+    }
+    sent.current = true;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+    setPending(submitter?.value ?? "verify");
+  };
+  return { pending, onSubmit };
+}
+
+function PrimaryStamp({ value, pending, children }: { value: string; pending: string | null; children: React.ReactNode }) {
+  const isPending = pending === value;
   return (
-    <Field orientation="horizontal" className="items-center px-4 py-3">
-      {checked ? <Hidden name={name} value="1" /> : null}
-      <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-      <FieldLabel htmlFor={id} className="flex-1">{title}</FieldLabel>
-      <Switch id={id} checked={checked} onCheckedChange={onChange} aria-label={title} />
-    </Field>
+    <button
+      type="submit"
+      name="action"
+      value={value}
+      className="stamp w-full min-h-12 text-[17px]"
+      aria-disabled={pending ? true : undefined}
+      data-pressed={isPending}
+    >
+      {isPending ? <span className="stamp-land inline-block" aria-live="polite">{PENDING_LABEL[value] ?? "Sending…"}</span> : children}
+    </button>
   );
 }
+
+function Actions({ pending, primary, secondary, clientName }: {
+  pending: string | null;
+  primary: React.ReactNode;
+  secondary?: React.ReactNode;
+  clientName: string;
+}) {
+  return (
+    <div className="mt-9">
+      {primary}
+      <div className="mt-4 flex flex-col items-center gap-1 text-[15px] sm:flex-row sm:justify-between">
+        {secondary ?? <span />}
+        <button
+          type="submit"
+          name="decision"
+          value="deny"
+          formNoValidate
+          aria-disabled={pending ? true : undefined}
+          className="px-1 py-1.5 text-ink-soft underline-offset-4 hover:text-ink hover:underline"
+        >
+          Cancel and return to {clientName}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function SecondaryAction({ value, children, pending }: { value: string; children: React.ReactNode; pending: string | null }) {
+  return (
+    <button
+      type="submit"
+      name="action"
+      value={value}
+      formNoValidate
+      aria-disabled={pending ? true : undefined}
+      className="px-1 py-1.5 font-semibold text-ink underline underline-offset-4 hover:no-underline"
+    >
+      {children}
+    </button>
+  );
+}
+
+/* ---------- Steps ---------- */
 
 const SECURITY_OPTIONS = [
-  { value: "implicit", label: "Encrypted from the start" },
-  { value: "starttls", label: "Connect first, then encrypt" },
+  { value: "implicit", label: "SSL/TLS" },
+  { value: "starttls", label: "STARTTLS" },
 ] as const;
 
-function SecuritySelect({ name, value, onChange, direction }: { name: string; value: TlsMode; onChange: (value: TlsMode) => void; direction: "incoming" | "outgoing" }) {
+const SECURITY_HINT = "SSL/TLS encrypts from the start. STARTTLS encrypts after connecting. Your provider's help pages say which one to use.";
+
+type FailedPart = "imap" | "smtp" | "calendar" | "contacts";
+
+/** The server names the services it could not reach ("We couldn't connect calendar, contacts"). */
+function failedParts(message: FormPage["message"]): Set<FailedPart> {
+  const parts = new Set<FailedPart>();
+  if (message?.kind !== "error") return parts;
+  const text = message.text.toLowerCase();
+  if (!text.startsWith("we couldn't connect ")) return parts;
+  if (text.includes("incoming mail")) parts.add("imap");
+  if (text.includes("outgoing mail")) parts.add("smtp");
+  if (text.includes("calendar")) parts.add("calendar");
+  if (text.includes("contacts")) parts.add("contacts");
+  return parts;
+}
+
+function ServiceChecks({ mail, calendar, contacts, setMail, setCalendar, setContacts }: {
+  mail: boolean;
+  calendar: boolean;
+  contacts: boolean;
+  setMail: (value: boolean) => void;
+  setCalendar: (value: boolean) => void;
+  setContacts: (value: boolean) => void;
+}) {
   return (
-    <Field>
-      <FieldLabel>Connection security</FieldLabel>
-      <Hidden name={name} value={value} />
-      <Select items={SECURITY_OPTIONS} value={value} onValueChange={(next) => onChange(next as TlsMode)}>
-        <SelectTrigger className="w-full" aria-label={`${direction} mail connection security`}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            {SECURITY_OPTIONS.map((option) => (
-              <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    </Field>
+    <div className="divide-y divide-dashed divide-ink/40 border-y border-dashed border-ink/40">
+      <Hidden name="service_options_present" value="1" />
+      <CheckRow id="enable-mail" name="enable_mail" label="Mail" checked={mail} onChange={setMail} />
+      <CheckRow id="enable-calendar" name="enable_calendar" label="Calendar" checked={calendar} onChange={setCalendar} />
+      <CheckRow id="enable-contacts" name="enable_contacts" label="Contacts" checked={contacts} onChange={setContacts} />
+    </div>
   );
 }
 
-function AccountForm({ page }: { page: Extract<AuthPageModel, { kind: "account-form" }> }) {
+function AccountForm({ page }: { page: FormPage }) {
   const [mail, setMail] = useState(page.account.services.mail);
   const [calendar, setCalendar] = useState(page.account.services.calendar);
   const [contacts, setContacts] = useState(page.account.services.contacts);
   const [sameSmtp, setSameSmtp] = useState(page.account.smtp.sameCredentials);
-  const [imapTls, setImapTls] = useState(page.account.imap.tlsMode);
-  const [smtpTls, setSmtpTls] = useState(page.account.smtp.tlsMode);
-  const [appPassword, setAppPassword] = useState("");
-  const [imapPassword, setImapPassword] = useState("");
-  const [smtpPassword, setSmtpPassword] = useState("");
+  const [imapTls, setImapTls] = useState<TlsMode>(page.account.imap.tlsMode);
+  const [smtpTls, setSmtpTls] = useState<TlsMode>(page.account.smtp.tlsMode);
+  const { pending, onSubmit } = useSubmitOnce();
   const isCustom = page.account.preset === "custom";
   const defaultLabel = page.account.label || (isCustom ? page.account.address.split("@")[0] || "Email" : "iCloud");
+  const hasError = page.message?.kind === "error";
+  const nothingSelected = !mail && !calendar && !contacts;
+  const storedOn = <>Encrypted and stored by the mailboxer at <span className="font-mono">{currentHost()}</span>.</>;
+  const services = { mail, calendar, contacts, setMail, setCalendar, setContacts };
+  const failed = failedParts(page.message);
+  const invalid = (part: FailedPart) => failed.has(part) || undefined;
+
+  useEffect(() => {
+    if (page.step !== "config" || !hasError) return;
+    document.querySelector<HTMLElement>('form [aria-invalid="true"]')?.focus();
+  }, [page.step, hasError]);
 
   return (
     <PageFrame page={page}>
-      <form method="post" action="/authorize">
+      <form method="post" action="/authorize" onSubmit={onSubmit} aria-busy={pending ? true : undefined}>
         <Hidden name="authorization_state" value={page.state} />
         <Hidden name="target" value={page.target} />
         {page.step === "email" ? (
           <>
-            <FieldGroup className="gap-4">
-              <Field>
-                <FieldLabel htmlFor="email-discovery">Email address</FieldLabel>
-                <Input
-                  id="email-discovery"
-                  name="address"
-                  type="email"
-                  autoComplete="username"
-                  maxLength={320}
-                  defaultValue={page.account.address}
-                  placeholder="you@example.com"
-                  autoFocus
-                  required
-                />
-                <FieldDescription>
-                  Enter a previously connected email to sign in using its saved settings.
-                </FieldDescription>
-              </Field>
-            </FieldGroup>
-            <div className="mt-6 flex flex-col-reverse gap-3 border-t pt-4 sm:flex-row sm:justify-between">
-              <Button type="submit" name="decision" value="deny" variant="ghost">Cancel</Button>
-              <Button type="submit" name="action" value="lookup" size="lg">Continue</Button>
-            </div>
+            <TextField
+              id="email-discovery"
+              label="Email address"
+              name="address"
+              type="email"
+              autoComplete="username"
+              maxLength={320}
+              defaultValue={page.account.address}
+              placeholder="you@example.com"
+              autoFocus
+              required
+              aria-invalid={hasError || undefined}
+              hint="We'll look up your provider. If you've connected this address before, you'll only need its password."
+            />
+            <Actions pending={pending} clientName={page.clientName} primary={<PrimaryStamp value="lookup" pending={pending}>Continue</PrimaryStamp>} />
           </>
         ) : page.step === "password" ? (
           <>
             <Hidden name="address" value={page.account.address} />
-            <FieldGroup className="gap-4">
-              <Field>
-                <FieldLabel htmlFor="account_password">Password</FieldLabel>
-                <Input id="account_password" name="account_password" type="password" autoComplete="current-password" maxLength={256} autoFocus required />
-                <FieldDescription>
-                  {isCustom ? "Use the password for this email account." : <ApplePasswordHelp />}
-                </FieldDescription>
-              </Field>
-            </FieldGroup>
-            <div className="mt-6 flex flex-col-reverse gap-3 border-t pt-4 sm:flex-row sm:justify-between">
-              <Button type="submit" name="action" value="restart" variant="ghost" formNoValidate>Use a different email</Button>
-              <Button type="submit" name="action" value="new_password" variant="outline" formNoValidate>Use a new password</Button>
-              <Button type="submit" name="action" value="unlock" size="lg">Connect account</Button>
-            </div>
+            <PasswordField
+              id="account_password"
+              name="account_password"
+              label="Password"
+              autoFocus
+              invalid={hasError}
+              hint={<>{isCustom ? "Use the password you saved for this email account." : <ApplePasswordHelp />} {storedOn}</>}
+            />
+            <Actions
+              pending={pending}
+              clientName={page.clientName}
+              primary={<PrimaryStamp value="unlock" pending={pending}>Connect account</PrimaryStamp>}
+              secondary={<SecondaryAction value="new_password" pending={pending}>Use a new password</SecondaryAction>}
+            />
+            <p className="mt-6 text-center text-[14px] text-ink-soft">
+              Not your address? <SecondaryAction value="restart" pending={pending}>Use a different email</SecondaryAction>
+            </p>
           </>
         ) : page.step === "new-password" ? (
           <>
             <Hidden name="address" value={page.account.address} />
-            <FieldGroup className="gap-4">
-              <Field>
-                <FieldLabel htmlFor="new_account_password">
-                  {isCustom ? "Password" : "Apple app-specific password"}
-                </FieldLabel>
-                <Input
-                  id="new_account_password"
-                  name="new_account_password"
-                  type="password"
-                  autoComplete="current-password"
-                  maxLength={256}
-                  autoFocus
-                  required
-                />
-                <FieldDescription>
-                  {isCustom
-                    ? "We'll find your provider settings and connect the available services automatically."
-                    : <ApplePasswordHelp includeWarning />}
-                </FieldDescription>
-              </Field>
-            </FieldGroup>
-            <div className="mt-6 flex flex-col-reverse gap-3 border-t pt-4 sm:flex-row sm:justify-between">
-              <Button type="submit" name="action" value="restart" variant="ghost" formNoValidate>Use a different email</Button>
-              <Button type="submit" name="action" value="discover" size="lg">Continue</Button>
+            <PasswordField
+              id="new_account_password"
+              name="new_account_password"
+              label={isCustom ? "Password" : "Apple app-specific password"}
+              placeholder={isCustom ? undefined : "xxxx-xxxx-xxxx-xxxx"}
+              autoFocus
+              invalid={hasError}
+              hint={<>{isCustom ? "The password you use to sign in to this email account." : <ApplePasswordHelp includeWarning />} {storedOn}</>}
+            />
+            <div className="mt-8">
+              <p className="text-[15px] font-semibold">What to connect</p>
+              <div className="mt-2">
+                <ServiceChecks {...services} />
+              </div>
+              {nothingSelected ? <Hint>Choose at least one.</Hint> : null}
             </div>
+            <Actions
+              pending={pending}
+              clientName={page.clientName}
+              primary={<PrimaryStamp value="discover" pending={pending}>Connect account</PrimaryStamp>}
+              secondary={<SecondaryAction value="restart" pending={pending}>Use a different email</SecondaryAction>}
+            />
           </>
         ) : (
           <>
             <Hidden name="onboarding_step" value="config" />
             <Hidden name="preset" value={page.account.preset} />
             <Hidden name="address" value={page.account.address} />
+            <div className="space-y-9">
+              <Section title="What to connect">
+                <ServiceChecks {...services} />
+                {nothingSelected ? <Hint>Choose at least one.</Hint> : null}
+              </Section>
 
-            <FieldGroup className="gap-4">
-              <FieldSet>
-                <FieldLegend>Account</FieldLegend>
-                <FieldGroup>
-                  <Field>
-                    <FieldLabel htmlFor="label">Account name</FieldLabel>
-                    <Input id="label" name="label" type="text" maxLength={80} defaultValue={defaultLabel} placeholder="Personal" required />
-                  </Field>
-
-                  {isCustom ? (
-                    <>
-                      <Hidden name="custom_fields_present" value="1" />
-                      <div className="grid gap-4 sm:grid-cols-[1fr_7rem]">
-                        <Field>
-                          <FieldLabel htmlFor="imap_host">Incoming mail server</FieldLabel>
-                          <Input id="imap_host" name="imap_host" maxLength={253} defaultValue={page.account.imap.host} placeholder="mail.example.com" required />
-                        </Field>
-                        <Field>
-                          <FieldLabel htmlFor="imap_port">Port</FieldLabel>
-                          <Input id="imap_port" name="imap_port" type="number" min={1} max={65535} defaultValue={page.account.imap.port} required />
-                        </Field>
-                      </div>
-                      <SecuritySelect name="imap_tls_mode" value={imapTls} onChange={setImapTls} direction="incoming" />
-                      <div className="grid gap-4 sm:grid-cols-2">
-                        <Field>
-                          <FieldLabel htmlFor="imap_user">Sign-in name</FieldLabel>
-                          <Input id="imap_user" name="imap_user" autoComplete="username" maxLength={320} defaultValue={page.account.imap.user || page.account.address} required />
-                        </Field>
-                        <Field>
-                          <FieldLabel htmlFor="imap_password">Password</FieldLabel>
-                          <div className="flex gap-2">
-                            <Input
-                              id="imap_password"
-                              name="imap_password"
-                              type="password"
-                              autoComplete="current-password"
-                              maxLength={256}
-                              value={imapPassword}
-                              onChange={(event) => setImapPassword(event.target.value)}
-                              required
-                            />
-
-                          </div>
-                          <FieldDescription>
-                            Use the password for this email account.
-                          </FieldDescription>
-                        </Field>
-                      </div>
-                    </>
-                  ) : (
-                    <Field>
-                      <FieldLabel htmlFor="app_password">Apple app-specific password</FieldLabel>
-                      <div className="flex gap-2">
-                        <Input
-                          id="app_password"
-                          name="app_password"
-                          type="password"
-                          autoComplete="current-password"
-                          maxLength={256}
-                          placeholder="xxxx-xxxx-xxxx-xxxx"
-                          value={appPassword}
-                          onChange={(event) => setAppPassword(event.target.value)}
-                          required
-                        />
-
-                      </div>
-                      <FieldDescription>
-                        <ApplePasswordHelp includeWarning />
-                      </FieldDescription>
-                    </Field>
-                  )}
-                </FieldGroup>
-              </FieldSet>
+              <Section title="Account">
+                <TextField
+                  id="label"
+                  label="Account name"
+                  name="label"
+                  type="text"
+                  maxLength={80}
+                  defaultValue={defaultLabel}
+                  placeholder="Personal"
+                  required
+                  hint="Helps your agent tell this account apart, for example Work or Personal."
+                />
+                {isCustom ? (
+                  <>
+                    <Hidden name="custom_fields_present" value="1" />
+                    <TextField id="imap_user" label="Sign-in name" name="imap_user" autoComplete="username" maxLength={320} defaultValue={page.account.imap.user || page.account.address} required />
+                    <PasswordField id="imap_password" name="imap_password" label="Password" invalid={hasError} hint={storedOn} />
+                  </>
+                ) : (
+                  <PasswordField
+                    id="app_password"
+                    name="app_password"
+                    label="Apple app-specific password"
+                    placeholder="xxxx-xxxx-xxxx-xxxx"
+                    invalid={hasError}
+                    hint={<><ApplePasswordHelp includeWarning /> {storedOn}</>}
+                  />
+                )}
+              </Section>
 
               {isCustom ? (
-                <FieldSet>
-                  <FieldLegend>Outgoing mail</FieldLegend>
-                  <FieldGroup>
-                    <div className="grid gap-4 sm:grid-cols-[1fr_7rem]">
-                      <Field>
-                        <FieldLabel htmlFor="smtp_host">Outgoing mail server</FieldLabel>
-                        <Input id="smtp_host" name="smtp_host" maxLength={253} defaultValue={page.account.smtp.host} placeholder="mail.example.com" required />
-                      </Field>
-                      <Field>
-                        <FieldLabel htmlFor="smtp_port">Port</FieldLabel>
-                        <Input id="smtp_port" name="smtp_port" type="number" min={1} max={65535} defaultValue={page.account.smtp.port} required />
-                      </Field>
-                    </div>
-                    <SecuritySelect name="smtp_tls_mode" value={smtpTls} onChange={setSmtpTls} direction="outgoing" />
-                    <Field orientation="horizontal" className="rounded-lg border p-3">
-                      {sameSmtp ? <Hidden name="same_smtp_credentials" value="1" /> : null}
-                      <FieldContent>
-                        <FieldLabel htmlFor="same-smtp">Use the same sign-in details</FieldLabel>
-                        <FieldDescription>Most email providers use the same details for incoming and outgoing mail.</FieldDescription>
-                      </FieldContent>
-                      <Switch id="same-smtp" checked={sameSmtp} onCheckedChange={setSameSmtp} />
-                    </Field>
-                    {!sameSmtp ? (
-                      <div className="grid gap-4 sm:grid-cols-2">
-                        <Field>
-                          <FieldLabel htmlFor="smtp_user">Outgoing sign-in name</FieldLabel>
-                          <Input id="smtp_user" name="smtp_user" autoComplete="username" maxLength={320} defaultValue={page.account.smtp.user || page.account.address} required />
-                        </Field>
-                        <Field>
-                          <FieldLabel htmlFor="smtp_password">Outgoing password</FieldLabel>
-                          <div className="flex gap-2">
-                            <Input
-                              id="smtp_password"
-                              name="smtp_password"
-                              type="password"
-                              autoComplete="current-password"
-                              maxLength={256}
-                              value={smtpPassword}
-                              onChange={(event) => setSmtpPassword(event.target.value)}
-                              required
-                            />
-
-                          </div>
-                          <FieldDescription>
-                            Use the password for outgoing mail.
-                          </FieldDescription>
-                        </Field>
-                      </div>
-                    ) : null}
-                  </FieldGroup>
-                </FieldSet>
+                <Section title="Incoming mail">
+                  <div className="grid gap-6 sm:grid-cols-[1fr_6.5rem]">
+                    <TextField id="imap_host" label="Server" name="imap_host" maxLength={253} defaultValue={page.account.imap.host} placeholder="imap.example.com" aria-invalid={invalid("imap")} required autoCapitalize="none" spellCheck={false} />
+                    <TextField id="imap_port" label="Port" name="imap_port" type="text" inputMode="numeric" pattern="[0-9]*" maxLength={5} defaultValue={page.account.imap.port} aria-invalid={invalid("imap")} required />
+                  </div>
+                  <SelectField id="imap_tls_mode" name="imap_tls_mode" label="Security" value={imapTls} onChange={(value) => setImapTls(value as TlsMode)} options={SECURITY_OPTIONS} hint={SECURITY_HINT} />
+                </Section>
               ) : null}
 
-              <FieldSet>
-                <FieldLegend>What to connect</FieldLegend>
-                <Hidden name="service_options_present" value="1" />
-                <div className="overflow-hidden rounded-lg border">
-                  <ServiceSwitch name="enable_mail" title="Mail" checked={mail} onChange={setMail} icon={Mail} />
-                  <Separator />
-                  <ServiceSwitch name="enable_calendar" title="Calendar" checked={calendar} onChange={setCalendar} icon={CalendarDays} />
-                  <Separator />
-                  <ServiceSwitch name="enable_contacts" title="Contacts" checked={contacts} onChange={setContacts} icon={ContactRound} />
-                </div>
-              </FieldSet>
+              {isCustom ? (
+                <Section title="Outgoing mail">
+                  <div className="grid gap-6 sm:grid-cols-[1fr_6.5rem]">
+                    <TextField id="smtp_host" label="Server" name="smtp_host" maxLength={253} defaultValue={page.account.smtp.host} placeholder="smtp.example.com" aria-invalid={invalid("smtp")} required autoCapitalize="none" spellCheck={false} />
+                    <TextField id="smtp_port" label="Port" name="smtp_port" type="text" inputMode="numeric" pattern="[0-9]*" maxLength={5} defaultValue={page.account.smtp.port} aria-invalid={invalid("smtp")} required />
+                  </div>
+                  <SelectField id="smtp_tls_mode" name="smtp_tls_mode" label="Security" value={smtpTls} onChange={(value) => setSmtpTls(value as TlsMode)} options={SECURITY_OPTIONS} hint={SECURITY_HINT} />
+                  <CheckRow
+                    id="same-smtp"
+                    name="same_smtp_credentials"
+                    label="Use the same sign-in name and password"
+                    description="Most providers use the same details for incoming and outgoing mail."
+                    checked={sameSmtp}
+                    onChange={setSameSmtp}
+                  />
+                  {!sameSmtp ? (
+                    <>
+                      <TextField id="smtp_user" label="Outgoing sign-in name" name="smtp_user" autoComplete="username" maxLength={320} defaultValue={page.account.smtp.user || page.account.address} required />
+                      <PasswordField id="smtp_password" name="smtp_password" label="Outgoing password" />
+                    </>
+                  ) : null}
+                </Section>
+              ) : null}
 
               {isCustom && (calendar || contacts) ? (
-                <FieldSet>
-                  <FieldLegend>Calendar and contacts</FieldLegend>
-                  <FieldGroup>
-                    <Field>
-                      <FieldLabel htmlFor="dav_user">Calendar and contacts sign-in name</FieldLabel>
-                      <Input
-                        id="dav_user"
-                        name="dav_user"
-                        autoComplete="username"
-                        maxLength={320}
-                        defaultValue={page.account.dav.user || page.account.imap.user || page.account.address}
-                        required
-                      />
-                    </Field>
-                    {calendar ? (
-                      <Field>
-                        <FieldLabel htmlFor="caldav_url">Calendar server address</FieldLabel>
-                        <Input
-                          id="caldav_url"
-                          name="caldav_url"
-                          type="url"
-                          inputMode="url"
-                          maxLength={2_048}
-                          defaultValue={page.account.dav.calendarUrl}
-                          placeholder="https://calendar.example.com/"
-                          required
-                        />
-                      </Field>
-                    ) : null}
-                    {contacts ? (
-                      <Field>
-                        <FieldLabel htmlFor="carddav_url">Contacts server address</FieldLabel>
-                        <Input
-                          id="carddav_url"
-                          name="carddav_url"
-                          type="url"
-                          inputMode="url"
-                          maxLength={2_048}
-                          defaultValue={page.account.dav.contactsUrl}
-                          placeholder="https://contacts.example.com/"
-                          required
-                        />
-                      </Field>
-                    ) : null}
-                    <FieldDescription>Find these addresses in your provider's calendar or contacts setup guide.</FieldDescription>
-                  </FieldGroup>
-                </FieldSet>
+                <Section title="Calendar and contacts">
+                  <TextField
+                    id="dav_user"
+                    label="Sign-in name"
+                    name="dav_user"
+                    autoComplete="username"
+                    maxLength={320}
+                    defaultValue={page.account.dav.user || page.account.imap.user || page.account.address}
+                    required
+                  />
+                  {calendar ? (
+                    <TextField id="caldav_url" label="Calendar server address" name="caldav_url" type="url" inputMode="url" maxLength={2_048} defaultValue={page.account.dav.calendarUrl} placeholder="https://calendar.example.com/" aria-invalid={invalid("calendar")} required />
+                  ) : null}
+                  {contacts ? (
+                    <TextField id="carddav_url" label="Contacts server address" name="carddav_url" type="url" inputMode="url" maxLength={2_048} defaultValue={page.account.dav.contactsUrl} placeholder="https://contacts.example.com/" aria-invalid={invalid("contacts")} required />
+                  ) : null}
+                  <Hint>Your provider's help pages list these as CalDAV and CardDAV addresses.</Hint>
+                </Section>
               ) : null}
-            </FieldGroup>
-
-            <div className="mt-6 flex flex-col-reverse gap-3 border-t pt-4 sm:flex-row sm:justify-between">
-              <Button type="submit" name="action" value="restart" variant="ghost" formNoValidate>Use a different email</Button>
-              <Button type="submit" name="action" value="verify" size="lg">
-                Connect account
-              </Button>
             </div>
+
+            <Actions
+              pending={pending}
+              clientName={page.clientName}
+              primary={<PrimaryStamp value="verify" pending={pending}>Connect account</PrimaryStamp>}
+              secondary={<SecondaryAction value="restart" pending={pending}>Use a different email</SecondaryAction>}
+            />
           </>
         )}
       </form>
@@ -479,8 +639,19 @@ function AccountForm({ page }: { page: Extract<AuthPageModel, { kind: "account-f
   );
 }
 
+function NoticePage({ page }: { page: NoticePageModel }) {
+  return (
+    <CardShell>
+      <h1 className="text-[2rem] leading-[1.1] font-bold tracking-[-0.025em] text-balance sm:text-[2.375rem]">{page.title}</h1>
+      <p className="mt-4 text-[17px] leading-7">{page.text}</p>
+      <p className="mt-6 border-t border-dashed border-ink/50 pt-5 text-[17px] leading-7 font-semibold">{page.next}</p>
+    </CardShell>
+  );
+}
+
 function App({ page }: { page: UiPageModel }) {
   if (page.kind === "landing") return <LandingPage page={page} />;
+  if (page.kind === "notice") return <NoticePage page={page} />;
   return <AccountForm page={page} />;
 }
 

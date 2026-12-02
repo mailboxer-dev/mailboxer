@@ -211,6 +211,35 @@ function jsonError(message: string, status: number): Response {
   return Response.json({ error: message }, { status, headers: { "Cache-Control": "no-store" } });
 }
 
+const RESTART_HINT = "Go back to the app you started from and choose Connect again.";
+
+/**
+ * Browsers that land on a dead end in the sign-in flow get a readable page;
+ * API clients and tests keep the JSON error body.
+ */
+function flowError(
+  request: Request,
+  message: string,
+  status: number,
+  notice: { title: string; text: string; next?: string },
+): Response {
+  if (!(request.headers.get("Accept") ?? "").includes("text/html")) return jsonError(message, status);
+  const headers = publicHeaders(request, "text/html; charset=utf-8");
+  if (!isLocalDevelopmentRequest(request)) {
+    headers.set(
+      "Content-Security-Policy",
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+    );
+  }
+  const body = renderUiPage({ version: 1, kind: "notice", title: notice.title, text: notice.text, next: notice.next ?? RESTART_HINT });
+  return new Response(body, { status, headers });
+}
+
+const EXPIRED_NOTICE = {
+  title: "This sign-in link has expired",
+  text: "Sign-in links stay open for a limited time and work once. Nothing was saved.",
+};
+
 function isLocalDevelopmentRequest(request: Request): boolean {
   const url = new URL(request.url);
   return url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
@@ -226,7 +255,7 @@ function buildHtmlResponse(request: Request, body: string, formAction: string, s
   if (!isLocalDevelopmentRequest(request)) {
     headers.set(
       "Content-Security-Policy",
-      `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self' ${formAction}; base-uri 'none'; frame-ancestors 'none'`,
+      `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self' ${formAction}; base-uri 'none'; frame-ancestors 'none'`,
     );
   }
   if (cookie) headers.set("Set-Cookie", cookie);
@@ -262,7 +291,7 @@ function landingHtmlResponse(request: Request, body: string): Response {
   if (!isLocalDevelopmentRequest(request)) {
     headers.set(
       "Content-Security-Policy",
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'",
     );
   }
   return new Response(request.method === "HEAD" ? null : body, { status: 200, headers });
@@ -492,8 +521,12 @@ export function redirectDestination(redirectUri: string): string {
   }
 }
 
-function clientIdentity(stored: StoredAuthState): { clientName: string; redirectHost: string } {
-  return { clientName: stored.clientName, redirectHost: redirectDestination(stored.request.redirectUri) };
+function clientIdentity(stored: StoredAuthState): { clientName: string; redirectHost: string; scopes: string[] } {
+  return {
+    clientName: stored.clientName,
+    redirectHost: redirectDestination(stored.request.redirectUri),
+    scopes: [...requestedScopes(stored.request)],
+  };
 }
 
 function renderStartPage(
@@ -554,6 +587,7 @@ function renderNewAccountPasswordPage(
   errorMessage?: string,
 ): string {
   const form = new URLSearchParams({ address, preset: detectAccountPreset(address) });
+  const scopes = requestedScopes(stored.request);
   return renderAuthPage({
     version: 1,
     kind: "account-form",
@@ -562,7 +596,11 @@ function renderNewAccountPasswordPage(
     state,
     target: "start",
     step: "new-password",
-    account: accountFormModel(form, undefined, { mail: false, calendar: false, contacts: false }),
+    account: accountFormModel(form, undefined, {
+      mail: scopes.some((scope) => scope.startsWith("mail.")),
+      calendar: scopes.some((scope) => scope.startsWith("calendar.")),
+      contacts: scopes.some((scope) => scope.startsWith("contacts.")),
+    }),
     ...(errorMessage ? { message: { kind: "error" as const, text: errorMessage } } : {}),
   });
 }
@@ -571,13 +609,21 @@ function applyDiscoveredSettings(form: URLSearchParams, settings: DiscoveredAcco
   const preset = detectAccountPreset(form.get("address") ?? "");
   form.set("preset", preset);
   form.set("label", settings.providerName);
+  // When the person picked services on the password step, discovery may only
+  // narrow that choice, never add a service they turned off.
+  const chosen = form.get("service_options_present") === "1";
+  const wants = {
+    mail: !chosen || form.has("enable_mail"),
+    calendar: !chosen || form.has("enable_calendar"),
+    contacts: !chosen || form.has("enable_contacts"),
+  };
   form.set("service_options_present", "1");
   form.delete("enable_mail");
   form.delete("enable_calendar");
   form.delete("enable_contacts");
-  if (settings.mail) form.set("enable_mail", "1");
-  if (settings.caldavUrl) form.set("enable_calendar", "1");
-  if (settings.carddavUrl) form.set("enable_contacts", "1");
+  if (settings.mail && wants.mail) form.set("enable_mail", "1");
+  if (settings.caldavUrl && wants.calendar) form.set("enable_calendar", "1");
+  if (settings.carddavUrl && wants.contacts) form.set("enable_contacts", "1");
   if (preset === "icloud") {
     form.set("app_password", password);
     return;
@@ -731,7 +777,7 @@ async function beginCredentialAuthorization(request: Request, env: OAuthEnv): Pr
     oauthRequest = await env.OAUTH_PROVIDER.parseAuthRequest(request);
   } catch (error) {
     if (!(error instanceof AuthorizationError)) throw error;
-    if (!error.redirectUri) return jsonError(error.description, 400);
+    if (!error.redirectUri) return flowError(request, error.description, 400, { title: "This sign-in link isn't valid", text: "The app that sent you here built a link mailboxer can't use. Nothing was saved." });
     return errorRedirect(
       {
         responseType: "code",
@@ -747,8 +793,8 @@ async function beginCredentialAuthorization(request: Request, env: OAuthEnv): Pr
   }
 
   const client = await env.OAUTH_PROVIDER.lookupClient(oauthRequest.clientId);
-  if (!client) return jsonError("Unknown OAuth client", 400);
-  if (oauthRequest.responseType !== "code") return jsonError("Only authorization code flow is supported", 400);
+  if (!client) return flowError(request, "Unknown OAuth client", 400, { title: "This sign-in link isn't valid", text: "The app that sent you here built a link mailboxer can't use. Nothing was saved." });
+  if (oauthRequest.responseType !== "code") return flowError(request, "Only authorization code flow is supported", 400, { title: "This sign-in link isn't valid", text: "The app that sent you here built a link mailboxer can't use. Nothing was saved." });
   if (oauthRequest.codeChallengeMethod !== "S256" || !oauthRequest.codeChallenge) {
     return errorRedirect(oauthRequest, "invalid_request", "PKCE S256 is required");
   }
@@ -783,25 +829,29 @@ async function completeAuthorization(
   assertCredentialConfiguration(env);
   const form = await readForm(request);
   const stateToken = form.get("authorization_state")?.trim() ?? "";
-  if (!STATE_TOKEN_PATTERN.test(stateToken)) return jsonError("Invalid authorization state", 400);
+  if (!STATE_TOKEN_PATTERN.test(stateToken)) return flowError(request, "Invalid authorization state", 400, EXPIRED_NOTICE);
 
   const secret = getCredentialsEncryptionSecret(env);
   const cookie = cookieValue(request, stateCookieName(stateToken));
   const [cookieState, cookieSignature] = cookie?.split(".") ?? [];
   const cookieValid = cookieState === stateToken && Boolean(cookieSignature) && await verifyState(stateToken, cookieSignature, secret);
   if (!cookieValid && !sameOriginFormSubmission(request)) {
-    return jsonError("Invalid authorization state", 400);
+    return flowError(request, "Invalid authorization state", 400, EXPIRED_NOTICE);
   }
 
   const stored = asStoredState(await env.OAUTH_KV.get(`${STATE_KEY_PREFIX}${stateToken}`, "json"));
   if (!stored) {
     await deleteAccountDraft(env, stateToken);
-    return jsonError("Expired authorization state", 400);
+    return flowError(request, "Expired authorization state", 400, EXPIRED_NOTICE);
   }
   const callbackFormAction = formActionSource(stored.request.redirectUri);
   const requestedAction = form.get("action") ?? "verify";
   if (form.get("decision") !== "deny" && THROTTLED_ACTIONS.has(requestedAction) && !await allowSignInAttempt(env, request)) {
-    return jsonError("Too many sign-in attempts. Wait a minute, then try again.", 429);
+    return flowError(request, "Too many sign-in attempts. Wait a minute, then try again.", 429, {
+      title: "Too many attempts from this network",
+      text: "For your security, sign-in is paused for a minute.",
+      next: "Wait a minute, then go back and try again.",
+    });
   }
 
   if (form.get("decision") === "deny") {
@@ -878,7 +928,7 @@ async function completeAuthorization(
 
   if (action === "new_password") {
     const draft = await loadAccountDraft(env, stateToken);
-    if (!draft) return jsonError("Expired authorization state", 400);
+    if (!draft) return flowError(request, "Expired authorization state", 400, EXPIRED_NOTICE);
     await deleteAccountDraft(env, stateToken);
     return htmlResponse(
       renderNewAccountPasswordPage(stateToken, stateWithSelection, draft.account.address),
@@ -890,7 +940,7 @@ async function completeAuthorization(
 
   if (action === "unlock") {
     const draft = await loadAccountDraft(env, stateToken);
-    if (!draft) return jsonError("Expired authorization state", 400);
+    if (!draft) return flowError(request, "Expired authorization state", 400, EXPIRED_NOTICE);
     const account = draft.account;
     if (!account) throw new AccountError("The saved account could not be opened");
     if (await isAccountLocked(env, account.address)) {
@@ -912,7 +962,10 @@ async function completeAuthorization(
       const attempts = stored.attempts + 1;
       if (attempts >= MAX_AUTH_ATTEMPTS) {
         await deleteWizardState(env, stateToken);
-        const response = jsonError("Too many failed attempts. Start again.", 401);
+        const response = flowError(request, "Too many failed attempts. Start again.", 401, {
+          title: "Too many wrong passwords",
+          text: "For your security, this sign-in was stopped after several failed attempts. Nothing was saved.",
+        });
         response.headers.set("Set-Cookie", clearStateCookie(request, stateToken));
         return response;
       }
@@ -982,7 +1035,10 @@ async function completeAuthorization(
     const attempts = stored.attempts + 1;
     if (attempts >= MAX_AUTH_ATTEMPTS) {
       await deleteWizardState(env, stateToken);
-      const response = jsonError("Account verification failed too many times", 401);
+      const response = flowError(request, "Account verification failed too many times", 401, {
+        title: "We couldn't verify this account",
+        text: "For your security, this sign-in was stopped after several failed attempts. Nothing was saved.",
+      });
       response.headers.set("Set-Cookie", clearStateCookie(request, stateToken));
       return response;
     }
@@ -1061,8 +1117,17 @@ export function createCredentialAuthHandler(dependencies: CredentialAuthDependen
           { method: request.method, path: url.pathname },
           error,
         );
-        if (isCredentialConfigurationError(error)) return jsonError("Mail credential storage is not configured", 503);
-        return jsonError("OAuth authorization failed", 502);
+        if (isCredentialConfigurationError(error)) {
+          return flowError(request, "Mail credential storage is not configured", 503, {
+            title: "This mailboxer isn't set up yet",
+            text: "Its owner still needs to add the encryption key that protects saved passwords.",
+            next: "If you run this instance, follow the self-hosting guide in the README.",
+          });
+        }
+        return flowError(request, "OAuth authorization failed", 502, {
+          title: "Something went wrong on this server",
+          text: "mailboxer couldn't finish the sign-in. Nothing was saved.",
+        });
       }
     },
   };

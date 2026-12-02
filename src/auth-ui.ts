@@ -59,6 +59,8 @@ interface AuthPageBase {
   clientName: string;
   /** Host (or app scheme) that receives the authorization code. */
   redirectHost?: string;
+  /** OAuth scopes the client asked for, such as `mail.write`. */
+  scopes?: string[];
   title: string;
   message?: {
     kind: "error" | "status";
@@ -74,7 +76,19 @@ export type AuthPageModel = AuthPageBase & {
   account: AccountFormModel;
 };
 
-export type UiPageModel = LandingPageModel | AuthPageModel;
+/**
+ * A dead end in the sign-in flow (expired link, too many attempts). It tells
+ * the person what happened and how to start again from their agent.
+ */
+export interface NoticePageModel {
+  version: 1;
+  kind: "notice";
+  title: string;
+  text: string;
+  next: string;
+}
+
+export type UiPageModel = LandingPageModel | AuthPageModel | NoticePageModel;
 
 function base64UrlEncodeUtf8(value: string): string {
   const bytes = new TextEncoder().encode(value);
@@ -107,9 +121,9 @@ function escapeAttribute(value: string): string {
 
 export function renderUiPage(page: UiPageModel): string {
   const model = escapeAttribute(base64UrlEncodeUtf8(JSON.stringify(page)));
-  const title = page.kind === "landing" ? "Mailboxer — connect your agent" : page.title;
+  const title = page.kind === "landing" ? "mailboxer: give your agent a mailbox" : `${page.title} · mailboxer`;
   const description = page.kind === "landing"
-    ? "Give your agent a mailbox. Connect your email, calendar, and contacts to ChatGPT, Claude, or Codex with Mailboxer."
+    ? "Give your agent a mailbox. Connect your email, calendar, and contacts to ChatGPT, Claude, or Codex with mailboxer."
     : undefined;
   const noScriptMessage = page.kind === "landing"
     ? "This onboarding page requires JavaScript."
@@ -120,7 +134,7 @@ export function renderUiPage(page: UiPageModel): string {
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light">
-    <meta name="theme-color" content="#062b66">
+    <meta name="theme-color" content="#c9dcee">
     ${description ? `<meta name="description" content="${escapeAttribute(description)}">` : ""}
     <title>${escapeAttribute(title)}</title>
     <link rel="icon" type="image/png" href="/favicon.png">

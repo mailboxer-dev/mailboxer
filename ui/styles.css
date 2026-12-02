@@ -10,7 +10,43 @@
 @custom-variant data-horizontal (&:where([data-orientation="horizontal"]));
 @custom-variant data-vertical (&:where([data-orientation="vertical"]));
 
+@font-face {
+  font-family: "Schibsted Grotesk";
+  src: url("/fonts/schibsted-grotesk.woff2") format("woff2");
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Courier Prime";
+  src: url("/fonts/courier-prime-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Courier Prime";
+  src: url("/fonts/courier-prime-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 @theme inline {
+  --font-sans: "Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Courier Prime", "Courier New", ui-monospace, monospace;
+  --color-card-stock: var(--card-stock);
+  --color-card-light: var(--card-light);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-rule: var(--rule);
+  --color-stamp: var(--stamp);
+  --color-stamp-ink: var(--stamp-ink);
+  --color-strip: var(--strip);
+  --color-correction: var(--correction);
+
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -37,25 +73,36 @@
 
 :root {
   color-scheme: light;
-  --background: #f6f8fc;
-  --foreground: #10213d;
-  --card: #ffffff;
-  --card-foreground: #10213d;
-  --popover: #ffffff;
-  --popover-foreground: #10213d;
-  --primary: #062b66;
-  --primary-foreground: #ffffff;
-  --secondary: #e8eef7;
-  --secondary-foreground: #173968;
-  --muted: #eef3f9;
-  --muted-foreground: #607089;
-  --accent: #e3ebf6;
-  --accent-foreground: #173968;
-  --destructive: #b42318;
-  --border: #d5dfec;
-  --input: #d5dfec;
-  --ring: var(--primary);
-  --radius: 0.625rem;
+  /* Pneumatic letter-card ("petit bleu") stock and its printing inks. */
+  --card-stock: #c9dcef;
+  --card-light: #dde9f6;
+  --ink: #0a2a5e;
+  --ink-soft: #33507d;
+  --rule: #7f9cc3;
+  --stamp: #4f2fa0;
+  --stamp-ink: #f4f0ff;
+  --strip: #f6f3ea;
+  --correction: #9c1c1c;
+
+  --background: var(--card-stock);
+  --foreground: var(--ink);
+  --card: var(--card-light);
+  --card-foreground: var(--ink);
+  --popover: var(--card-light);
+  --popover-foreground: var(--ink);
+  --primary: var(--stamp);
+  --primary-foreground: var(--stamp-ink);
+  --secondary: var(--card-light);
+  --secondary-foreground: var(--ink);
+  --muted: var(--card-light);
+  --muted-foreground: var(--ink-soft);
+  --accent: var(--card-light);
+  --accent-foreground: var(--ink);
+  --destructive: var(--correction);
+  --border: var(--rule);
+  --input: var(--ink);
+  --ring: var(--stamp);
+  --radius: 0.25rem;
 }
 
 @layer base {
@@ -70,6 +117,28 @@
 
   body {
     @apply min-h-screen bg-background text-foreground antialiased;
+    font-kerning: normal;
+  }
+
+  ::selection {
+    background: var(--stamp);
+    color: var(--stamp-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--stamp);
+    outline-offset: 3px;
+  }
+
+  input,
+  select,
+  textarea {
+    caret-color: var(--stamp);
+  }
+
+  a {
+    text-underline-offset: 0.2em;
+    text-decoration-thickness: 1px;
   }
 
   button:not(:disabled),
@@ -90,5 +159,157 @@
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+  }
+}
+
+@layer components {
+  /* Postal card: a lighter printed face with a punched perforation along its top edge. */
+  .postal-card {
+    position: relative;
+    background: var(--card-light);
+    border: 1px solid var(--rule);
+    box-shadow: 0 1px 0 rgba(10, 42, 94, 0.08), 0 18px 40px -24px rgba(10, 42, 94, 0.45);
+  }
+
+  .postal-card::before {
+    content: "";
+    position: absolute;
+    inset: -1px -1px auto -1px;
+    height: 14px;
+    background: radial-gradient(circle at 9px 0, var(--card-stock) 6px, transparent 6.5px) 0 0 / 18px 14px repeat-x;
+    pointer-events: none;
+  }
+
+  /* Printed double frame inside the card, as on the original letter-cards. */
+  .print-frame {
+    border: 1px solid var(--ink);
+    outline: 1px solid var(--ink);
+    outline-offset: 3px;
+  }
+
+  /* Telegram tape: typed text on a pasted paper strip. */
+  .tape {
+    background: var(--strip);
+    box-shadow: 0 1px 1px rgba(10, 42, 94, 0.18);
+  }
+
+  /* Typed entry on a ruled line. */
+  .typed-field {
+    width: 100%;
+    min-width: 0;
+    height: 2.75rem;
+    border: 0;
+    border-bottom: 1.5px solid var(--ink);
+    background: transparent;
+    padding: 0 0.125rem;
+    font-family: var(--font-mono);
+    font-size: 1.0625rem;
+    color: var(--ink);
+    border-radius: 0;
+  }
+
+  .typed-field::placeholder {
+    color: var(--ink-soft);
+    opacity: 1;
+  }
+
+  .typed-field:focus-visible {
+    outline: none;
+    border-bottom-color: var(--stamp);
+    box-shadow: 0 1.5px 0 var(--stamp);
+    background: color-mix(in oklab, var(--stamp) 6%, transparent);
+  }
+
+  .typed-field[aria-invalid="true"] {
+    border-bottom-color: var(--correction);
+  }
+
+  /* Cancellation stamp: the one action on a screen. */
+  .stamp {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0 1.25rem;
+    background: var(--stamp);
+    color: var(--stamp-ink);
+    font-family: var(--font-sans);
+    font-weight: 800;
+    font-size: 0.9375rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    border-radius: 0.1875rem;
+    box-shadow: inset 0 0 0 2px var(--stamp), inset 0 0 0 3.5px var(--stamp-ink);
+    transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms ease-out;
+  }
+
+  .stamp:hover {
+    background: color-mix(in oklab, var(--stamp) 88%, black);
+  }
+
+  .stamp:active,
+  .stamp[data-pressed="true"] {
+    transform: rotate(-2.5deg) scale(0.97);
+  }
+
+  .stamp[aria-disabled="true"] {
+    cursor: progress;
+  }
+
+  .stamp-outline {
+    background: transparent;
+    color: var(--ink);
+    box-shadow: inset 0 0 0 1.5px var(--ink), inset 0 0 0 3.5px var(--card-light), inset 0 0 0 4.5px var(--ink);
+  }
+
+  .stamp-outline:hover {
+    background: color-mix(in oklab, var(--ink) 7%, transparent);
+  }
+
+  .printed-check {
+    appearance: none;
+    flex-shrink: 0;
+    width: 1.25rem;
+    height: 1.25rem;
+    border: 1.5px solid var(--ink);
+    background: var(--card-light);
+    display: grid;
+    place-content: center;
+    cursor: pointer;
+  }
+
+  .printed-check::after {
+    content: "";
+    width: 0.75rem;
+    height: 0.75rem;
+    background: var(--ink);
+    clip-path: polygon(14% 52%, 0 66%, 38% 100%, 100% 22%, 86% 8%, 38% 72%);
+    transform: scale(0);
+    transition: transform 140ms ease-out;
+  }
+
+  .printed-check:checked::after {
+    transform: scale(1);
+  }
+
+  @keyframes capsule-run {
+    from { offset-distance: 0%; }
+    to { offset-distance: 100%; }
+  }
+
+  @keyframes stamp-land {
+    0% { transform: scale(1.6) rotate(-9deg); opacity: 0; }
+    60% { transform: scale(0.96) rotate(-4deg); opacity: 1; }
+    100% { transform: scale(1) rotate(-4deg); opacity: 1; }
+  }
+
+  .tube-capsule {
+    animation: capsule-run 1.8s cubic-bezier(0.6, 0, 0.2, 1) 0.5s both;
+  }
+
+  .stamp-land {
+    animation: stamp-land 360ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
   }
 }
