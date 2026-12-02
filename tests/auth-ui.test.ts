@@ -34,7 +34,7 @@ describe("shared UI page models", () => {
       kind: "landing",
       origin: "https://mailboxer.example",
       mcpUrl: "https://mailboxer.example/mcp",
-      agentSetupUrl: "https://mailboxer.example/agent-setup/prompt.md",
+      agentSetupUrl: "https://mailboxer.example/llms.txt",
     };
     const html = renderUiPage(page);
     const encoded = /data-page="([A-Za-z0-9_-]+)"/u.exec(html)?.[1];

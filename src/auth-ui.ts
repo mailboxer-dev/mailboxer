@@ -20,6 +20,8 @@ export interface AccountFormModel {
     text: string;
     helpUrl: string;
   };
+  /** The server settings came from autodetection, so the form can fold them away. */
+  detected?: boolean;
   label: string;
   address: string;
   services: {

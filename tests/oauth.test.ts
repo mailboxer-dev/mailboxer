@@ -199,7 +199,7 @@ describe("public onboarding routes", () => {
       kind: "landing",
       origin: "https://self-host.example:8443",
       mcpUrl: "https://self-host.example:8443/mcp",
-      agentSetupUrl: "https://self-host.example:8443/agent-setup/prompt.md",
+      agentSetupUrl: "https://self-host.example:8443/llms.txt",
     });
 
     const head = await authFetchFor()(new Request("https://self-host.example:8443/", { method: "HEAD" }), oauthEnv(), context);
@@ -233,6 +233,30 @@ describe("public onboarding routes", () => {
     expect(head.headers.get("Content-Security-Policy")).toBe(get.headers.get("Content-Security-Policy"));
   });
 
+  it("serves one llms.txt document, also at the legacy setup prompt address", async () => {
+    const authFetch = authFetchFor();
+    const get = await authFetch(new Request("https://hosted.example/llms.txt"), oauthEnv(), context);
+    const body = await get.text();
+    expect(get.status).toBe(200);
+    expect(get.headers.get("Content-Type")).toBe("text/markdown; charset=utf-8");
+    expect(get.headers.get("Content-Security-Policy")).toContain("default-src 'none'");
+    expect(body.startsWith("# Mailboxer\n\n> ")).toBe(true);
+    expect(body).toContain("`https://hosted.example/mcp`");
+    expect(body).toContain("codex mcp add mailboxer --url https://hosted.example/mcp");
+    expect(body).toContain("## Connect this agent");
+    expect(body).toContain("https://hosted.example/.well-known/oauth-protected-resource/mcp");
+    expect(body).toContain("`send_email`");
+    expect(body).toContain("Do not ask the user for a mailbox password");
+
+    const legacy = await authFetch(new Request("https://hosted.example/agent-setup/prompt.md"), oauthEnv(), context);
+    expect(await legacy.text()).toBe(body);
+
+    const head = await authFetch(new Request("https://hosted.example/llms.txt", { method: "HEAD" }), oauthEnv(), context);
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+    expect(head.headers.get("Content-Type")).toBe(get.headers.get("Content-Type"));
+  });
+
   it("moves the legacy health JSON response to /health", async () => {
     const authFetch = authFetchFor();
     const get = await authFetch(new Request("https://hosted.example/health"), oauthEnv(), context);
@@ -260,7 +284,7 @@ describe("public onboarding routes", () => {
 
   it("returns method errors for public routes without changing the unknown-route contract", async () => {
     const authFetch = authFetchFor();
-    for (const path of ["/", "/agent-setup/prompt.md", "/.well-known/openai-apps-challenge", "/health"]) {
+    for (const path of ["/", "/agent-setup/prompt.md", "/llms.txt", "/.well-known/openai-apps-challenge", "/health"]) {
       const response = await authFetch(new Request(`https://hosted.example${path}`, { method: "POST" }), oauthEnv(), context);
       expect(response.status).toBe(405);
       expect(response.headers.get("Allow")).toBe("GET, HEAD");
@@ -485,6 +509,7 @@ describe("single-account OAuth authorization", () => {
     expect(model.kind).toBe("account-form");
     if (model.kind === "account-form") {
       expect(model.step).toBe("config");
+      expect(model.account.detected).toBe(true);
       expect(model.account.imap.host).toBe("imap.example.com");
       expect(model.account.smtp.host).toBe("smtp.example.com");
       expect(model.account.dav).toEqual({
@@ -496,6 +521,24 @@ describe("single-account OAuth authorization", () => {
     }
     expect(JSON.stringify(model)).not.toContain("account-password");
     expect(body).not.toContain("account-password");
+  });
+
+  it("shows the server fields openly when discovery finds nothing", async () => {
+    const environment = oauthEnv();
+    const authFetch = authFetchFor({
+      discoverAccountSettings: vi.fn(async () => { throw new Error("no settings"); }),
+      verifyAccountSubmission: vi.fn(async () => account()),
+    });
+    const authorize = await authFetch(new Request("https://mcp.example/authorize"), environment, context);
+    const { state, cookie } = stateAndCookie(authorize);
+    await authFetch(lookupForm(state, cookie, "person@example.com"), environment, context);
+
+    const model = await pageModel(await authFetch(discoverForm(state, cookie), environment, context));
+    expect(model.kind).toBe("account-form");
+    if (model.kind === "account-form") {
+      expect(model.step).toBe("config");
+      expect(model.account.detected).toBeUndefined();
+    }
   });
 
   it("connects immediately after verification and issues single-account props", async () => {
