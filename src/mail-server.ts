@@ -4,6 +4,7 @@ import { resolveAccount } from "./accounts";
 import { MessageTooLargeError, withImapConfig, type ImapClient } from "./imap/client";
 import { parseRfc822, parseLargeMessage, decodeContentTransfer, encodeBase64, estimatedDecodedSize, type ComposeAttachment } from "./mime";
 import { SmtpClient } from "./smtp/client";
+import { fetchRemoteAttachment } from "./remote-attachment";
 import { registerDavTools } from "./dav-server";
 import { publicError, requireScope, textResult, withToolSpan } from "./mcp-helpers";
 import {
@@ -380,7 +381,7 @@ export function createMailServer(env: AppEnv, props: MailAuthProps): McpServer {
   server.registerTool(
     "send_email",
     {
-      description: `Compose and deliver an email through the account's SMTP server, then append the exact RFC822 bytes to its Sent mailbox. Attach new files with attachments[] (base64, up to ${MAX_ATTACHMENT_BYTES} bytes each), or forward attachments already in the mailbox with forwardAttachments[] using the mailbox, uid, and part from get_message: the server copies them without the content passing through the conversation. An attachment with a contentId is sent inline next to the HTML body, so <img src="cid:CONTENT_ID"> displays it. For a reply, pass inReplyTo and references from the original message's Message-ID headers so it threads.`,
+      description: `Compose and deliver an email through the account's SMTP server, then append the exact RFC822 bytes to its Sent mailbox. Attach new files with attachments[] (base64, up to ${MAX_ATTACHMENT_BYTES} bytes each), have the server download them from public https:// links with urlAttachments[] (best for large files), or forward attachments already in the mailbox with forwardAttachments[] using the mailbox, uid, and part from get_message: the server copies them without the content passing through the conversation. An attachment with a contentId is sent inline next to the HTML body, so <img src="cid:CONTENT_ID"> displays it. For a reply, pass inReplyTo and references from the original message's Message-ID headers so it threads.`,
       inputSchema: {
         to: z.array(z.string().max(320)).min(1).max(50),
         cc: z.array(z.string().max(320)).max(50).optional().default([]),
@@ -396,6 +397,12 @@ export function createMailServer(env: AppEnv, props: MailAuthProps): McpServer {
           contentId: z.string().max(320).optional()
             .describe("Set to reference the file from the HTML body as cid:CONTENT_ID; it is then sent inline."),
         })).max(MAX_ATTACHMENT_COUNT).optional().default([]),
+        urlAttachments: z.array(z.object({
+          url: z.string().url().max(2048),
+          filename: z.string().min(1).max(255).optional(),
+          mimeType: z.string().min(3).max(128).optional(),
+        })).max(MAX_ATTACHMENT_COUNT).optional().default([])
+          .describe(`Files downloaded by the server from public https:// URLs (up to ${MAX_ATTACHMENT_BYTES} bytes each). Use this for large files instead of base64. filename and mimeType default to the response headers or URL.`),
         forwardAttachments: z.array(forwardAttachmentSchema).max(MAX_ATTACHMENT_COUNT).optional().default([])
           .describe("Attachments copied from existing messages by mailbox, uid, and part (from get_message). filename overrides the original name."),
         inReplyTo: messageIdSchema.optional().describe("Message-ID of the message being replied to, including angle brackets."),
@@ -403,12 +410,12 @@ export function createMailServer(env: AppEnv, props: MailAuthProps): McpServer {
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async ({ to, cc, bcc, replyTo, subject, text, html, attachments, forwardAttachments, inReplyTo, references }) => withToolSpan("send_email", async () => {
+    async ({ to, cc, bcc, replyTo, subject, text, html, attachments, urlAttachments, forwardAttachments, inReplyTo, references }) => withToolSpan("send_email", async () => {
       try {
         requireScope(props, "mail.write");
         if (text === undefined && html === undefined) throw new Error("At least one of text or html is required");
         if (forwardAttachments.length && !props.scopes.includes("mail.read")) throw new Error("Missing required scope: mail.read");
-        if (attachments.length + forwardAttachments.length > MAX_ATTACHMENT_COUNT) {
+        if (attachments.length + urlAttachments.length + forwardAttachments.length > MAX_ATTACHMENT_COUNT) {
           throw new Error(`At most ${MAX_ATTACHMENT_COUNT} attachments can be sent`);
         }
         const selected = await resolveAccount(env, props, "mail");
@@ -433,6 +440,8 @@ export function createMailServer(env: AppEnv, props: MailAuthProps): McpServer {
             return output;
           })
           : [];
+        const downloaded: ComposeAttachment[] = [];
+        for (const source of urlAttachments) downloaded.push(await fetchRemoteAttachment(source));
         const composed = await SmtpClient.sendWithConfig(config, {
           from: config.email,
           to,
@@ -442,7 +451,7 @@ export function createMailServer(env: AppEnv, props: MailAuthProps): McpServer {
           subject,
           text,
           html,
-          attachments: [...attachments, ...forwarded],
+          attachments: [...attachments, ...downloaded, ...forwarded],
           inReplyTo,
           references,
         });

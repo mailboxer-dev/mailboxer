@@ -6,6 +6,7 @@ import { IcalendarParseError } from "./dav/ical";
 import { VcardParseError } from "./dav/vcard";
 import { ImapProtocolError, MessageTooLargeError } from "./imap/client";
 import { SmtpProtocolError } from "./smtp/client";
+import { RemoteAttachmentError } from "./remote-attachment";
 import { withSpan, type TraceAttributes } from "./tracing";
 import type { AuthProps, ResourceScope } from "./types";
 import { z } from "zod";
@@ -22,6 +23,7 @@ export function publicError(error: unknown): string {
   if (error instanceof ImapProtocolError || error instanceof SmtpProtocolError || error instanceof DavProtocolError) return error.message;
   if (error instanceof IcalendarParseError || error instanceof VcardParseError || error instanceof DavCursorError) return error.message;
   if (error instanceof MailCredentialError) return error.message;
+  if (error instanceof RemoteAttachmentError) return error.message;
   if (error instanceof AccountError) return error.message;
   if (error instanceof Error && error.message.startsWith("Missing Worker")) return "Account credentials are not configured";
   if (error instanceof Error && error.message.startsWith("Missing required scope:")) return error.message;

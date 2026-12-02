@@ -305,6 +305,30 @@ describe("send → receive round trip", () => {
     expect((message.json.metadata as { attachments: AttachmentInfo[] }).attachments[0].filename).toBe(filename);
   });
 
+  it("sends a 6 MB file that the server downloads from a URL", async () => {
+    const big = randomBytes(6 * 1024 * 1024);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(big, {
+      headers: { "Content-Type": "video/mp4", "Content-Length": String(big.length) },
+    })));
+    try {
+      const sent = await call("send_email", {
+        to: [OWNER],
+        subject: "Vidéo",
+        text: "Vidéo jointe.",
+        urlAttachments: [{ url: "https://files.example.com/media/clip%20été.mp4" }],
+      });
+      expect(sent.json).toMatchObject({ delivery: "sent", sentSaved: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const message = await call("get_message", { mailbox: "INBOX", uid: 1 });
+    expect(message.json.bodySource).toBe("text_parts");
+    const [attachment] = message.json.attachments as AttachmentInfo[];
+    expect(attachment).toMatchObject({ filename: "clip été.mp4", mimeType: "video/mp4" });
+    const download = await call("get_attachment", { mailbox: "INBOX", uid: 1, part: attachment.part });
+    expect(await sha256(base64ToBytes(download.json.contentBase64 as string))).toBe(await sha256(big));
+  }, 60_000);
+
   it("rejects oversized attachments before anything is sent", async () => {
     const tooBig = randomBytes(9 * 1024 * 1024);
     const result = await call("send_email", {
