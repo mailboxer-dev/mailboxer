@@ -94,20 +94,21 @@ describe("bounded Thunderbird Autoconfig parser", () => {
     });
   });
 
-  it("uses stable lexical tie breakers when secure candidates have equal preference", () => {
+  it("keeps the provider's own order when secure candidates have equal preference", () => {
+    // The Thunderbird ISPDB lists Yahoo's normal IMAP host before its export-only host.
     const result = parseThunderbirdAutoconfig(
       config([
         "<domain>example.com</domain>",
-        server("incomingServer", "imap", "z.example.com", "993", "SSL"),
-        server("incomingServer", "imap", "a.example.com", "993", "SSL"),
+        server("incomingServer", "imap", "imap.mail.example.com", "993", "SSL"),
+        server("incomingServer", "imap", "export.imap.mail.example.com", "993", "SSL"),
         server("outgoingServer", "smtp", "z.example.com", "465", "SSL"),
         server("outgoingServer", "smtp", "a.example.com", "465", "SSL"),
       ].join("")),
       { email },
     );
 
-    expect(result?.imap.host).toBe("a.example.com");
-    expect(result?.smtp.host).toBe("a.example.com");
+    expect(result?.imap.host).toBe("imap.mail.example.com");
+    expect(result?.smtp.host).toBe("z.example.com");
   });
 
   it("accepts only valid public hostnames and valid ports", () => {

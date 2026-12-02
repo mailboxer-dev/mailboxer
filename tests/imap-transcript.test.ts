@@ -112,4 +112,16 @@ describe("transcript-backed IMAP socket", () => {
     const invalidConfig = { ...config, imapPort: 143, imapTlsMode: "implicit" } as MailConfig;
     expect(() => imapSocketOptions(invalidConfig)).toThrow(/implicit TLS requires port 993/u);
   });
+
+  it("identifies itself with ID when the server supports it", async () => {
+    const socket = new TranscriptSocket(mixedChunks(
+      "* OK IMAP ready\r\n",
+      "A0001 OK LOGIN completed\r\n",
+      "* CAPABILITY IMAP4rev1 ID\r\nA0002 OK CAPABILITY completed\r\n",
+      "* ID NIL\r\nA0003 OK ID completed\r\n",
+    ));
+    const client = await ImapClient.open(config, async () => socket);
+    expect(socket.outputText()).toContain('A0003 ID ("name" "Mailboxer" "vendor" "Mailboxer")');
+    client.close();
+  });
 });

@@ -27,7 +27,8 @@ import {
 import { getCredentialsEncryptionSecret } from "./config";
 import { MailCredentialError } from "./credentials";
 import { logFailure } from "./diagnostics";
-import { AccountDiscoveryError, discoverAccountSettings } from "./discovery";
+import { AccountDiscoveryError, discoverAccountSettings, UnsupportedProviderError } from "./discovery";
+import { passwordGuideForAddress } from "./discovery/known-providers";
 import { LEGACY_AGENT_SETUP_PATH, LLMS_TXT_PATH, llmsTxt } from "./llms";
 import {
   allowSignInAttempt,
@@ -409,8 +410,10 @@ function accountFormModel(
   defaults?: { mail: boolean; calendar: boolean; contacts: boolean },
 ): AccountFormModel {
   const values = accountFormValues(form, existing, defaults);
+  const passwordGuide = values.preset === "custom" ? passwordGuideForAddress(values.address) : undefined;
   return {
     preset: values.preset,
+    ...(passwordGuide ? { passwordGuide } : {}),
     ...(form?.get("settings_detected") === "1" ? { detected: true } : {}),
     label: values.label,
     address: values.address,
@@ -934,6 +937,14 @@ async function completeAuthorization(
       const settings = await dependencies.discoverAccountSettings(address);
       applyDiscoveredSettings(form, settings, passwordResult.data);
     } catch (error) {
+      if (error instanceof UnsupportedProviderError) {
+        return htmlResponse(
+          renderNewAccountPasswordPage(stateToken, stateWithSelection, address, error.message),
+          callbackFormAction,
+          400,
+          await stateCookieFor(request, stateToken, secret),
+        );
+      }
       if (!(error instanceof AccountDiscoveryError)) {
         logFailure("account_discovery_failed", { operation: "autoconfigure" }, error);
       }
