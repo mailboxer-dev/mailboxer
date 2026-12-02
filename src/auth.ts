@@ -411,6 +411,7 @@ function accountFormModel(
   const values = accountFormValues(form, existing, defaults);
   return {
     preset: values.preset,
+    ...(form?.get("settings_detected") === "1" ? { detected: true } : {}),
     label: values.label,
     address: values.address,
     services: {
@@ -562,6 +563,7 @@ function applyDiscoveredSettings(form: URLSearchParams, settings: DiscoveredAcco
   }
   form.set("custom_fields_present", "1");
   form.set("same_smtp_credentials", "1");
+  if (settings.mail || settings.caldavUrl || settings.carddavUrl) form.set("settings_detected", "1");
   form.set("imap_password", password);
   if (settings.mail) {
     form.set("imap_host", settings.mail.imapHost);
