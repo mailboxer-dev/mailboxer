@@ -23,7 +23,8 @@ import {
 } from "./auth-ui";
 import { getCredentialsEncryptionSecret } from "./config";
 import { connectionNameFromResource } from "./connections";
-import { documentPageModel, isDocumentSlug, renderDocumentHtml, renderLandingHtml } from "../ui/server";
+import { documentPageModel, isDocumentSlug, renderDocumentHtml, renderGuideHtml, renderLandingHtml } from "../ui/server";
+import { guidePageModel } from "./guides";
 import { DOCUMENT_SLUGS, robotsText, sitemapXml } from "./site";
 import { MailCredentialError } from "./credentials";
 import { logFailure } from "./diagnostics";
@@ -39,6 +40,8 @@ import {
 import type { DiscoveredAccountSettings } from "./discovery/types";
 import {
   RESOURCE_SCOPES,
+  SERVER_NAME,
+  SERVER_VERSION,
   type OAuthEnv,
   type StoredMailAccount,
 } from "./types";
@@ -951,6 +954,11 @@ export function createCredentialAuthHandler(dependencies: CredentialAuthDependen
           }
           return methodNotAllowed("GET, HEAD");
         }
+        const guide = guidePageModel(url.pathname, url.origin);
+        if (guide) {
+          if (request.method === "GET" || request.method === "HEAD") return landingHtmlResponse(request, renderGuideHtml(guide));
+          return methodNotAllowed("GET, HEAD");
+        }
         if (url.pathname === "/robots.txt" || url.pathname === "/sitemap.xml") {
           if (request.method === "GET" || request.method === "HEAD") {
             if (url.pathname === "/robots.txt") return publicTextResponse(request, robotsText(url.origin), "text/plain; charset=utf-8");
@@ -980,7 +988,7 @@ export function createCredentialAuthHandler(dependencies: CredentialAuthDependen
         }
         if (url.pathname === "/health") {
           if (request.method === "GET" || request.method === "HEAD") {
-            return publicJsonResponse(request, { name: "email-mcp", endpoint: "/mcp", status: "ok" });
+            return publicJsonResponse(request, { name: SERVER_NAME, version: SERVER_VERSION, endpoint: "/mcp", status: "ok" });
           }
           return methodNotAllowed("GET, HEAD");
         }

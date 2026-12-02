@@ -307,7 +307,7 @@ describe("subscriptions/listen over the MCP endpoint", () => {
     const imap = {
       status: vi.fn(async () => ({ messages: 2, unseen: 1, uidNext: 12, uidValidity: 7 })),
       search: vi.fn(async () => [10, 11]),
-      fetchMetadata: vi.fn(async (_mailbox: string, uid: number) => ({ uid, subject: `Message ${uid}` })),
+      fetchMetadataBatch: vi.fn(async (_mailbox: string, uids: number[]) => uids.map((uid) => ({ uid, subject: `Message ${uid}` }))),
       close: vi.fn(),
     };
     const spy = vi.spyOn(ImapClient, "fromConfig").mockResolvedValue(imap as unknown as ImapClient);
@@ -318,6 +318,7 @@ describe("subscriptions/listen over the MCP endpoint", () => {
       expect(content.mailbox).toBe("INBOX");
       expect(content.status.uidNext).toBe(12);
       expect(content.recent.map((message) => message.uid)).toEqual([11, 10]);
+      expect(imap.fetchMetadataBatch).toHaveBeenCalledTimes(1);
     } finally {
       spy.mockRestore();
     }
