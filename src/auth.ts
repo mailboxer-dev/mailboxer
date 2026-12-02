@@ -27,10 +27,11 @@ import {
 } from "./auth-ui";
 import { getCredentialsEncryptionSecret } from "./config";
 import { documentPageModel, isDocumentSlug, renderDocumentHtml, renderLandingHtml } from "../ui/server";
-import { DOCUMENT_SLUGS, llmsText, robotsText, sitemapXml } from "./site";
+import { DOCUMENT_SLUGS, robotsText, sitemapXml } from "./site";
 import { MailCredentialError } from "./credentials";
 import { logFailure } from "./diagnostics";
 import { AccountDiscoveryError, discoverAccountSettings } from "./discovery";
+import { LEGACY_AGENT_SETUP_PATH, LLMS_TXT_PATH, llmsTxt } from "./llms";
 import {
   allowSignInAttempt,
   clearAccountFailures,
@@ -272,7 +273,7 @@ function landingPageModel(request: Request): LandingPageModel {
     kind: "landing",
     origin,
     mcpUrl: new URL("/mcp", origin).toString(),
-    agentSetupUrl: new URL("/agent-setup/prompt.md", origin).toString(),
+    agentSetupUrl: new URL(LLMS_TXT_PATH, origin).toString(),
   };
 }
 
@@ -321,75 +322,6 @@ function methodNotAllowed(allow: string): Response {
       "X-Content-Type-Options": "nosniff",
     },
   });
-}
-
-function agentSetupPrompt(page: LandingPageModel): string {
-  return `# Connect this agent to Mailboxer
-
-You are helping the user connect their current AI agent to Mailboxer, which gives the agent access to the user's email, calendars, and contacts after the user signs in. Identify the agent you are running in and follow only the matching section below.
-
-Mailboxer MCP address: \`${page.mcpUrl}\`
-
-Each connection authorizes one account. To use more accounts, create separately named connections to this same address and sign in to each independently.
-
-Do not ask the user for a mailbox password, request that they paste one into this chat, or handle one yourself. Mailboxer collects and protects sign-in details in its existing browser authorization flow.
-
-## Codex CLI
-
-Run these commands in the user's terminal:
-
-\`\`\`sh
-codex mcp add mailboxer --url ${page.mcpUrl}
-codex mcp login mailboxer
-\`\`\`
-
-If the login command opens a browser, have the user finish signing in there. Keep the mailbox password in that browser flow.
-
-## Pi
-
-Run these commands in the user's terminal:
-
-\`\`\`sh
-pi mcp add mailboxer --url ${page.mcpUrl}
-pi mcp login mailboxer
-\`\`\`
-
-Complete browser sign-in. Each connection authorizes one account. For additional accounts, repeat with a different connection name, such as \`mailboxer-work\`, and the same MCP address.
-
-## Claude Code
-
-Run this command in the user's terminal:
-
-\`\`\`sh
-claude mcp add --transport http --scope user mailboxer ${page.mcpUrl}
-\`\`\`
-
-Then have the user complete the browser sign-in when Claude Code requests authentication. The \`--scope user\` option keeps the connection available to the user's Claude Code sessions instead of writing a repository-local configuration.
-
-## ChatGPT or Claude on the web
-
-You cannot change the host app's connector settings from inside the conversation. Give the user these short manual steps instead:
-
-1. In ChatGPT, open Settings → Apps, create a custom app, paste \`${page.mcpUrl}\`, and follow the sign-in prompt.
-2. In Claude, open Settings → Connectors, add a custom connector, paste \`${page.mcpUrl}\`, and choose Connect.
-3. Name the connection \`mailboxer\` and complete Mailboxer's browser sign-in when prompted.
-
-For ChatGPT, use the [custom app and full MCP connector guide](https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta). For Claude, use [Anthropic's custom connector guide](https://support.anthropic.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp).
-
-## Other compatible agents
-
-Add a user-level remote MCP server named \`mailboxer\` with this address:
-
-\`\`\`text
-${page.mcpUrl}
-\`\`\`
-
-Prefer a user-level connection so the agent can use Mailboxer across projects. Do not create a repository-local configuration unless the user specifically asks for one.
-
-## Verify the connection
-
-After registration, confirm that a server named \`mailboxer\` is present and initialize it or list its available tools. If the agent reports that authorization is required, follow the browser sign-in page and then retry the connection. Tell the user whether registration succeeded and whether browser sign-in is still required.
-`;
 }
 
 function asStoredState(value: unknown): StoredAuthState | null {
@@ -482,6 +414,7 @@ function accountFormModel(
   const values = accountFormValues(form, existing, defaults);
   return {
     preset: values.preset,
+    ...(form?.get("settings_detected") === "1" ? { detected: true } : {}),
     label: values.label,
     address: values.address,
     services: {
@@ -633,6 +566,7 @@ function applyDiscoveredSettings(form: URLSearchParams, settings: DiscoveredAcco
   }
   form.set("custom_fields_present", "1");
   form.set("same_smtp_credentials", "1");
+  if (settings.mail || settings.caldavUrl || settings.carddavUrl) form.set("settings_detected", "1");
   form.set("imap_password", password);
   if (settings.mail) {
     form.set("imap_host", settings.mail.imapHost);
@@ -1109,11 +1043,10 @@ export function createCredentialAuthHandler(dependencies: CredentialAuthDependen
           }
           return methodNotAllowed("GET, HEAD");
         }
-        if (url.pathname === "/robots.txt" || url.pathname === "/sitemap.xml" || url.pathname === "/llms.txt") {
+        if (url.pathname === "/robots.txt" || url.pathname === "/sitemap.xml") {
           if (request.method === "GET" || request.method === "HEAD") {
             if (url.pathname === "/robots.txt") return publicTextResponse(request, robotsText(url.origin), "text/plain; charset=utf-8");
-            if (url.pathname === "/sitemap.xml") return publicTextResponse(request, sitemapXml(url.origin, DOCUMENT_SLUGS), "application/xml; charset=utf-8");
-            return publicTextResponse(request, llmsText(url.origin), "text/markdown; charset=utf-8");
+            return publicTextResponse(request, sitemapXml(url.origin, DOCUMENT_SLUGS), "application/xml; charset=utf-8");
           }
           return methodNotAllowed("GET, HEAD");
         }
@@ -1123,13 +1056,11 @@ export function createCredentialAuthHandler(dependencies: CredentialAuthDependen
           }
           return methodNotAllowed("GET, HEAD");
         }
-        if (url.pathname === "/agent-setup/prompt.md") {
+        // /agent-setup/prompt.md is the previous address of the same document;
+        // setup prompts copied before the move still point at it.
+        if (url.pathname === LLMS_TXT_PATH || url.pathname === LEGACY_AGENT_SETUP_PATH) {
           if (request.method === "GET" || request.method === "HEAD") {
-            return publicTextResponse(
-              request,
-              agentSetupPrompt(landingPageModel(request)),
-              "text/markdown; charset=utf-8",
-            );
+            return publicTextResponse(request, llmsTxt(landingPageModel(request)), "text/markdown; charset=utf-8");
           }
           return methodNotAllowed("GET, HEAD");
         }

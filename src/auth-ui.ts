@@ -12,6 +12,8 @@ export function detectAccountPreset(address: string): AccountPreset {
 
 export interface AccountFormModel {
   preset: AccountPreset;
+  /** The server settings came from autodetection, so the form can fold them away. */
+  detected?: boolean;
   label: string;
   address: string;
   services: {
