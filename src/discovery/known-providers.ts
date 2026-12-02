@@ -365,6 +365,24 @@ export const KNOWN_PROVIDERS: readonly KnownProvider[] = [
     },
   },
   {
+    // Server settings come from the exact preset in providers.ts (also used for
+    // custom domains whose MX is mailserver.purelymail.com); this entry adds the
+    // password guide.
+    id: "purelymail",
+    name: "Purelymail",
+    domains: ["purelymail.com"],
+    imap: ssl("imap.purelymail.com", 993),
+    smtp: ssl("smtp.purelymail.com", 465),
+    username: "address",
+    guide: {
+      provider: "Purelymail",
+      kind: "account-password",
+      label: "Purelymail password",
+      text: "Use your Purelymail password. If two-factor authentication is on, create an app password instead.",
+      helpUrl: "https://purelymail.com/docs/setup/technical",
+    },
+  },
+  {
     id: "libero",
     name: "Libero Mail",
     domains: ["libero.it", "iol.it", "inwind.it", "blu.it", "giallo.it"],
