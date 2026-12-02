@@ -127,6 +127,7 @@ function DocsContent({ page, host }: { page: DocumentPageModel; host: string }) 
             <li><span className="font-semibold">iCloud:</span> create an <a href="https://support.apple.com/102654" target="_blank" rel="noreferrer" className={link}>app-specific password</a> in your Apple Account.</li>
             <li><span className="font-semibold">Other providers:</span> look for "app passwords" in your account's security settings. Make sure IMAP access is turned on.</li>
           </ul>
+          <p>The <a href="/connect" className={link}>provider guides</a> give the exact steps for Fastmail, Yahoo, GMX, Zoho, Orange, Free, SFR, laposte.net and others.</p>
         </div>
       </Row>
 

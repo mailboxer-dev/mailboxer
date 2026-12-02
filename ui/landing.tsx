@@ -116,6 +116,20 @@ function AddressParts({ url }: { url: string }) {
   return <>{scheme}<wbr />{host}<wbr />{path}</>;
 }
 
+/** Provider guides linked from the landing page; the full list is at /connect. */
+const providerGuides = [
+  ["icloud", "iCloud"],
+  ["fastmail", "Fastmail"],
+  ["purelymail", "Purelymail"],
+  ["yahoo", "Yahoo"],
+  ["gmx", "GMX"],
+  ["zoho", "Zoho"],
+  ["orange", "Orange"],
+  ["free", "Free"],
+  ["sfr", "SFR"],
+  ["laposte", "laposte.net"],
+] as const;
+
 export function Row({ id, title, children }: { id?: string; title: string; children: React.ReactNode }) {
   return (
     <section id={id} className="grid scroll-mt-8 gap-5 border-t border-ink/40 py-12 md:grid-cols-[15rem_1fr] md:gap-12 md:py-14">
@@ -178,6 +192,19 @@ export function LandingPage({ page }: { page: LandingPageModel }) {
                   </li>
                 ))}
               </ul>
+            </Row>
+
+            <Row id="providers" title="Works with your provider">
+              <p className="text-[17px] leading-7">
+                iCloud works out of the box, and so does any provider that offers IMAP. There are step-by-step guides for{" "}
+                {providerGuides.map(([slug, name], index) => (
+                  <span key={slug}>
+                    <a href={`/connect/${slug}`} className="font-semibold underline">{name}</a>
+                    {index < providerGuides.length - 2 ? ", " : index === providerGuides.length - 2 ? " and " : ""}
+                  </span>
+                ))}
+                , and <a href="/fr/connecter" lang="fr" className="font-semibold underline">en français</a>.
+              </p>
             </Row>
 
             <Row title="Or let your agent set it up">
