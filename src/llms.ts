@@ -26,7 +26,7 @@ MCP endpoint (Streamable HTTP): \`${model.mcpUrl}\`
 
 If the user asked you to connect this agent to Mailboxer, identify the agent you are running in and follow only the matching section below.
 
-Each connection authorizes one account. To use more accounts, create separately named connections to this same address and sign in to each independently.
+Each connection serves one email account. To connect another account, add another connection at a named address such as \`${model.mcpUrl}/work\` (lowercase letters, digits and dashes), give it a matching name such as \`mailboxer-work\`, and sign in to that account. Do not reuse the exact same address for a second account: some clients, including Claude, refuse or silently drop the duplicate.
 
 Do not ask the user for a mailbox password, request that they paste one into this chat, or handle one yourself. Mailboxer collects and protects sign-in details in its existing browser authorization flow.
 
@@ -50,7 +50,7 @@ pi mcp add mailboxer --url ${model.mcpUrl}
 pi mcp login mailboxer
 \`\`\`
 
-Complete browser sign-in. Each connection authorizes one account. For additional accounts, repeat with a different connection name, such as \`mailboxer-work\`, and the same MCP address.
+Complete browser sign-in. For another account, repeat with a different connection name and a named address, such as \`pi mcp add mailboxer-work --url ${model.mcpUrl}/work\`.
 
 ### Claude Code
 

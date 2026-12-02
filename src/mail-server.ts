@@ -122,6 +122,8 @@ export interface MailServerOptions {
    * subscription, so it must not claim the capability.
    */
   resourceSubscriptions?: boolean;
+  /** Name from an `/mcp/<name>` address; `null` or absent for plain `/mcp`. */
+  connection?: string | null;
 }
 
 export function createMailServer(env: AppEnv, props: MailAuthProps, options: MailServerOptions = {}): McpServer {
@@ -181,14 +183,15 @@ export function createMailServer(env: AppEnv, props: MailAuthProps, options: Mai
     "get_account",
     {
       title: "Get connected account",
-      description: "Get the connected account and its available services. Credentials and server details are never returned.",
+      description: "Get the email account this connection is signed in to, the connection's name, and the available services. Each connection serves exactly one account. Credentials and server details are never returned.",
       inputSchema: {},
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async () => withToolSpan("get_account", async () => {
       try {
         if (!props?.userId) throw new Error("Missing authenticated user");
-        return textResult((await resolveAccount(env, props)).summary);
+        const { summary } = await resolveAccount(env, props);
+        return textResult({ ...summary, connection: options.connection ?? null });
       } catch (error) {
         return textResult({ error: publicError(error) }, true);
       }

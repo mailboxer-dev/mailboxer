@@ -77,7 +77,6 @@ export interface AccountCapabilities {
 
 export interface AccountSummary {
   accountId: string;
-  label: string;
   address: string;
   preset: AccountPreset;
   capabilities: AccountCapabilities;
@@ -85,7 +84,8 @@ export interface AccountSummary {
 
 export interface StoredMailAccount {
   accountId: string;
-  label: string;
+  /** Free-text name from records saved before connection names; never shown. */
+  label?: string;
   preset: AccountPreset;
   address: string;
   capabilities: AccountCapabilities;

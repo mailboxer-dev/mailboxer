@@ -3,10 +3,8 @@ import {
   commitAccountDraft,
   findAccountDraft,
   findAccountDraftByEmail,
-  loadAccountDraft,
   newAccountDraft,
   resolveAccount,
-  saveAccountDraft,
   verifyAccountSubmission,
 } from "../src/accounts";
 import { storeMailCredentials } from "../src/credentials";
@@ -40,7 +38,6 @@ function env(kv = new MemoryKv()): AppEnv {
 function account(seed: string, capabilities = { mail: true, calendar: false, contacts: false }): StoredMailAccount {
   return {
     accountId: `acct_${seed.padEnd(22, "x").slice(0, 22)}`,
-    label: `Account ${seed}`,
     preset: "custom",
     address: `${seed}@example.com`,
     capabilities,
@@ -60,26 +57,6 @@ function account(seed: string, capabilities = { mail: true, calendar: false, con
   };
 }
 
-// Reproduce the persisted v2 format, independently of the new account writer.
-async function seedLegacyVault(environment: AppEnv, kv: MemoryKv, accounts: StoredMailAccount[]): Promise<string> {
-  const encoder = new TextEncoder();
-  const userId = `usr_${"x".repeat(32)}`;
-  const keyName = `mail:account-vault:v2:${userId}`;
-  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(`email-mcp account vault v2\u0000${environment.MAIL_CREDENTIALS_ENCRYPTION_KEY}`));
-  const key = await crypto.subtle.importKey("raw", digest, { name: "AES-GCM" }, false, ["encrypt"]);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: encoder.encode(keyName) }, key,
-    encoder.encode(JSON.stringify({ version: 2, userId, revision: 1, defaultAccountId: accounts[0].accountId, accounts })));
-  const encode = (value: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(value))).replace(/\+/gu, "-").replace(/\//gu, "_").replace(/=+$/gu, "");
-  await kv.put(keyName, JSON.stringify({ version: 2, iv: encode(iv), ciphertext: encode(ciphertext) }));
-  const hmac = await crypto.subtle.importKey("raw", encoder.encode(environment.MAIL_CREDENTIALS_ENCRYPTION_KEY), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  for (const account of accounts) {
-    const signature = await crypto.subtle.sign("HMAC", hmac, encoder.encode(`email-mcp account email index v2\u0000${account.address.toLowerCase()}`));
-    await kv.put(`mail:account-email-index:v2:${encode(signature)}`, userId);
-  }
-  return userId;
-}
-
 describe("single-account storage", () => {
   it("returns no draft for a verified account that is not attached yet", async () => {
     await expect(findAccountDraft(env(), account("new"))).resolves.toBeNull();
@@ -89,8 +66,6 @@ describe("single-account storage", () => {
     const kv = new MemoryKv();
     const environment = env(kv);
     const draft = newAccountDraft(account("one"));
-    await saveAccountDraft(environment, "state", draft);
-    expect(await loadAccountDraft(environment, "state")).toEqual(draft);
     const record = await commitAccountDraft(environment, draft);
     expect((await findAccountDraftByEmail(environment, " ONE@EXAMPLE.COM "))?.userId).toBe(record.userId);
     const selected = await resolveAccount(environment, { userId: record.userId, accountVersion: 3, scopes: [] }, "mail");
@@ -112,31 +87,24 @@ describe("single-account storage", () => {
     await expect(commitAccountDraft(environment, newAccountDraft(first.account))).rejects.toThrow("already configured");
   });
 
-  it("reconnects v2 sibling accounts into independent records and rejects the old grant", async () => {
-    const kv = new MemoryKv();
-    const environment = env(kv);
-    const first = account("personal");
-    const second = account("work");
-    const oldUserId = await seedLegacyVault(environment, kv, [first, second]);
-    await expect(resolveAccount(environment, { userId: oldUserId, scopes: [] })).rejects.toThrow("Reconnect");
-    const firstDraft = await findAccountDraftByEmail(environment, first.address);
-    expect(firstDraft?.account).toEqual(first);
-    const firstRecord = await commitAccountDraft(environment, firstDraft!);
-    const secondDraft = await findAccountDraftByEmail(environment, second.address);
-    const secondRecord = await commitAccountDraft(environment, secondDraft!);
-    expect(firstRecord.userId).not.toBe(secondRecord.userId);
-    expect(firstRecord.userId).not.toBe(oldUserId);
-    expect(secondRecord.account).toEqual(second);
-    expect(await resolveAccount(environment, { userId: firstRecord.userId, accountVersion: 3, scopes: [] })).toMatchObject({ account: first });
-    expect(kv.values.has(`mail:account-vault:v2:${oldUserId}`)).toBe(true);
-    expect(JSON.stringify(firstRecord)).not.toContain(second.address);
+  it("still opens records saved with a free-text label", async () => {
+    const environment = env();
+    const record = await commitAccountDraft(environment, newAccountDraft({ ...account("old"), label: "Personal" }));
+    const selected = await resolveAccount(environment, { userId: record.userId, accountVersion: 3, scopes: [] });
+    expect(selected.account.address).toBe("old@example.com");
+    expect(selected.summary).not.toHaveProperty("label");
+  });
+
+  it("no longer reads pre-v3 stores when looking up an address", async () => {
+    const environment = env();
+    await storeMailCredentials(environment, { email: "legacy@icloud.com", imapUser: "legacy", appPassword: "legacy-password" });
+    expect(await findAccountDraftByEmail(environment, "legacy@icloud.com")).toBeNull();
   });
 
   it("validates custom host and TLS combinations before opening a socket", async () => {
     const environment = env();
     const base = {
       preset: "custom" as const,
-      label: "Custom",
       address: "me@example.com",
       enableMail: true,
       imapHost: "imap.example.com",
@@ -158,7 +126,6 @@ describe("single-account storage", () => {
     const davVerify = vi.fn(async () => undefined);
     const submission = {
       preset: "custom" as const,
-      label: "Other provider",
       address: "me@example.com",
       enableMail: false,
       enableCalendar: true,
@@ -199,7 +166,6 @@ describe("single-account storage", () => {
     const davVerify = vi.fn(async () => { throw new Error("dav failed"); });
     await expect(verifyAccountSubmission(env(), {
       preset: "custom",
-      label: "Discovered",
       address: "me@example.com",
       enableMail: true,
       enableCalendar: true,
@@ -222,14 +188,6 @@ describe("single-account storage", () => {
     expect(davVerify).toHaveBeenCalledTimes(2);
   });
 
-  it("loads a legacy iCloud account for reconnect without authorizing its old grant", async () => {
-    const environment = env();
-    const credentialId = await storeMailCredentials(environment, { email: "legacy@icloud.com", imapUser: "legacy", appPassword: "legacy-password" });
-    const draft = await findAccountDraftByEmail(environment, " LEGACY@ICLOUD.COM ");
-    expect(draft?.account.address).toBe("legacy@icloud.com");
-    expect(draft?.userId).not.toBe(credentialId);
-    await expect(resolveAccount(environment, { userId: credentialId, credentialId, scopes: [] })).rejects.toThrow("Reconnect");
-  });
   it("returns no draft for an unknown email", async () => {
     expect(await findAccountDraftByEmail(env(), "unknown@icloud.com")).toBeNull();
   });

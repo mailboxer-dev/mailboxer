@@ -115,13 +115,14 @@ function DocsContent({ page, host }: { page: DocumentPageModel; host: string }) 
             <li><span className="font-semibold">Codex, Claude Code and other clients:</span> add a remote MCP server with this address. The client opens the sign-in page for you.</li>
           </ul>
           <p>The first time your agent connects, it opens a sign-in page at <Typed>{host}</Typed>. Enter your email address and choose which services to connect: mail, calendar, contacts, or all three. iCloud works out of the box. For other providers, mailboxer looks up the server settings and asks you only for what it can't find.</p>
-          <p>Each connection is for one account. To connect a personal and a work account, add the same address twice under different names and sign in to each.</p>
+          <p>Each connection is for one account. To connect another one, add mailboxer again under a different name with a named address, such as <Typed>{`${page.mcpUrl}/work`}</Typed>, and sign in to that account. Some apps, including Claude, refuse the same address twice.</p>
         </div>
       </Row>
 
       <Row id="passwords" title="Which password to use">
         <div className={prose}>
           <p>Use an app password when your provider offers one, rather than your main password. It gives mailboxer access to mail, calendar, and contacts only, and you can revoke it at any time without changing anything else.</p>
+          <p>You never need an old password. To reconnect, sign in with any password that works now, such as a new app password: mailboxer checks it with your provider and replaces the one it had saved.</p>
           <ul className={list}>
             <li><span className="font-semibold">iCloud:</span> create an <a href="https://support.apple.com/102654" target="_blank" rel="noreferrer" className={link}>app-specific password</a> in your Apple Account.</li>
             <li><span className="font-semibold">Other providers:</span> look for "app passwords" in your account's security settings. Make sure IMAP access is turned on.</li>

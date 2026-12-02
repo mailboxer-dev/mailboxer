@@ -1,11 +1,6 @@
 import { z } from "zod";
 import { getCredentialsEncryptionSecret, getMailConfig } from "./config";
-import {
-  credentialIdForEmail,
-  loadMailCredentials,
-  MailCredentialError,
-  verifyMailCredentials,
-} from "./credentials";
+import { verifyMailCredentials } from "./credentials";
 import { DavClient } from "./dav/client";
 import { logFailure } from "./diagnostics";
 import { ImapClient } from "./imap/client";
@@ -22,16 +17,11 @@ import type {
   StoredMailAccount,
 } from "./types";
 
-const VAULT_KEY_PREFIX = "mail:account-vault:v2:";
-const INDEX_KEY_PREFIX = "mail:account-index:v2:";
-const EMAIL_INDEX_KEY_PREFIX = "mail:account-email-index:v2:";
-const DRAFT_KEY_PREFIX = "mail:account-draft:v3:";
-// Keep the legacy key derivation so saved v2 credentials remain readable during reconnect.
+// These derivation contexts are part of the stored data format: changing them
+// makes every saved account unreadable.
 const VAULT_CONTEXT = "email-mcp account vault v2\u0000";
-const INDEX_CONTEXT = "email-mcp account locator v2\u0000";
 const EMAIL_INDEX_CONTEXT = "email-mcp account email index v2\u0000";
 const MAX_VAULT_BYTES = 96 * 1024;
-export const ACCOUNT_DRAFT_TTL_SECONDS = 10 * 60;
 
 const hostnameSchema = z.string().trim().min(4).max(253);
 const accountIdSchema = z.string().regex(/^acct_[A-Za-z0-9_-]{22}$/u);
@@ -57,7 +47,9 @@ const mailConfigSchema = z.object({
 });
 const storedAccountSchema = z.object({
   accountId: accountIdSchema,
-  label: z.string().trim().min(1).max(80),
+  // Records saved before connection names existed carry a free-text label. It
+  // is no longer collected or shown, but old records must still parse.
+  label: z.string().trim().min(1).max(80).optional(),
   preset: z.enum(["icloud", "custom"]),
   address: z.string().email().max(320),
   capabilities: capabilitiesSchema,
@@ -94,7 +86,6 @@ const draftSchema = z.object({
 
 export interface AccountSubmission {
   preset: "icloud" | "custom";
-  label: string;
   address: string;
   appPassword?: string;
   enableMail?: boolean;
@@ -325,7 +316,6 @@ export async function verifyAccountSubmission(
   dependencies: VerifyAccountDependencies = {},
   existingAccountId?: string,
 ): Promise<StoredMailAccount> {
-  const label = z.string().trim().min(1).max(80).parse(submission.label);
   const address = normalizeAddress(z.string().trim().email().max(320).parse(submission.address));
   const capabilities = capabilitiesFor(submission);
   let config: MailConfig;
@@ -361,7 +351,6 @@ export async function verifyAccountSubmission(
   }
   return storedAccountSchema.parse({
     accountId: existingAccountId ?? randomId("acct_"),
-    label,
     preset: submission.preset,
     address,
     capabilities,
@@ -388,14 +377,6 @@ async function indexDigest(value: string, context: string, secret: string): Prom
   return base64UrlEncode(new Uint8Array(signature));
 }
 
-async function locatorIndexKey(locator: string, secret: string): Promise<string> {
-  return `${INDEX_KEY_PREFIX}${await indexDigest(locator, INDEX_CONTEXT, secret)}`;
-}
-
-async function emailIndexKey(email: string, secret: string): Promise<string> {
-  return `${EMAIL_INDEX_KEY_PREFIX}${await indexDigest(normalizeAddress(email), EMAIL_INDEX_CONTEXT, secret)}`;
-}
-
 export function newAccountDraft(account: StoredMailAccount): AccountDraft {
   return { userId: randomId("usr_"), baseRevision: null, account };
 }
@@ -407,53 +388,8 @@ export async function loadAccountRecord(env: AppEnv, userId: string): Promise<Ac
   return value ? recordSchema.parse(await decryptRecord(value, key, getCredentialsEncryptionSecret(env))) : null;
 }
 
-export async function saveAccountDraft(env: AppEnv, state: string, draft: AccountDraft): Promise<void> {
-  const key = `${DRAFT_KEY_PREFIX}${state}`;
-  const encrypted = await encryptRecord(draftSchema.parse(draft), key, getCredentialsEncryptionSecret(env));
-  await env.OAUTH_KV.put(key, encrypted, { expirationTtl: ACCOUNT_DRAFT_TTL_SECONDS });
-}
-
-export async function loadAccountDraft(env: AppEnv, state: string): Promise<AccountDraft | null> {
-  const key = `${DRAFT_KEY_PREFIX}${state}`;
-  const value = await env.OAUTH_KV.get(key);
-  return value ? draftSchema.parse(await decryptRecord(value, key, getCredentialsEncryptionSecret(env))) : null;
-}
-
-export async function deleteAccountDraft(env: AppEnv, state: string): Promise<void> {
-  await env.OAUTH_KV.delete(`${DRAFT_KEY_PREFIX}${state}`);
-}
-
 function draftFromRecord(record: AccountRecord): AccountDraft {
   return { userId: record.userId, baseRevision: record.revision, account: record.account };
-}
-
-// Read old vaults only during sign-in. Never authorize a legacy grant or copy sibling accounts.
-async function savedAccountByEmail(env: AppEnv, email: string): Promise<StoredMailAccount | null> {
-  const secret = getCredentialsEncryptionSecret(env);
-  const owner = await env.OAUTH_KV.get(await emailIndexKey(email, secret))
-    ?? await env.OAUTH_KV.get(await locatorIndexKey(`icloud\u0000${email}`, secret));
-  if (owner) {
-    const key = `${VAULT_KEY_PREFIX}${owner}`;
-    const value = await env.OAUTH_KV.get(key);
-    if (value) {
-      const legacy = z.object({ accounts: z.array(storedAccountSchema).min(1).max(10) }).parse(await decryptRecord(value, key, secret));
-      return legacy.accounts.find((account) => normalizeAddress(account.address) === email) ?? null;
-    }
-  }
-  try {
-    const credentials = await loadMailCredentials(env, await credentialIdForEmail(email, secret));
-    return storedAccountSchema.parse({
-      accountId: randomId("acct_"),
-      label: "iCloud",
-      preset: "icloud",
-      address: email,
-      capabilities: { mail: true, calendar: true, contacts: true },
-      config: getMailConfig(env, credentials),
-    });
-  } catch (error) {
-    if (!(error instanceof MailCredentialError)) throw error;
-    return null;
-  }
 }
 
 async function newIndexKey(email: string, secret: string): Promise<string> {
@@ -465,13 +401,10 @@ export async function findAccountDraftByEmail(env: AppEnv, email: string): Promi
   if (!parsed.success) return null;
   const address = normalizeAddress(parsed.data);
   const owner = await env.OAUTH_KV.get(await newIndexKey(address, getCredentialsEncryptionSecret(env)));
-  if (owner) {
-    const record = await loadAccountRecord(env, owner);
-    if (!record) throw new AccountError("The saved account could not be opened");
-    return draftFromRecord(record);
-  }
-  const account = await savedAccountByEmail(env, address);
-  return account ? newAccountDraft(account) : null;
+  if (!owner) return null;
+  const record = await loadAccountRecord(env, owner);
+  if (!record) throw new AccountError("The saved account could not be opened");
+  return draftFromRecord(record);
 }
 
 /**
@@ -524,7 +457,6 @@ export async function commitAccountDraft(env: AppEnv, draft: AccountDraft, optio
 export function accountSummary(account: StoredMailAccount): AccountSummary {
   return {
     accountId: account.accountId,
-    label: account.label,
     address: account.address,
     preset: account.preset,
     capabilities: account.capabilities,

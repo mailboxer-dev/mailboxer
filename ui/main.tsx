@@ -25,7 +25,6 @@ const previewModel: AuthPageModel = {
   step: "email",
   account: {
     preset: "icloud",
-    label: "Personal",
     address: "",
     services: { mail: true, calendar: true, contacts: true },
     imap: { host: "", port: "993", tlsMode: "implicit", user: "" },
@@ -253,7 +252,6 @@ function StepTrail({ step }: { step: FormPage["step"] }) {
           <span className={index === current ? "font-semibold text-ink" : "text-ink-soft"}>
             {label}
             {index < current ? <span className="sr-only"> (done)</span> : null}
-            {step === "password" && index === 2 ? <span className="sr-only"> (skipped, settings are saved)</span> : null}
           </span>
         </li>
       ))}
@@ -282,7 +280,9 @@ function ClientNotice({ page }: { page: FormPage }) {
     <div className="tape -mx-1 px-4 py-3 text-[14.5px] leading-[1.5]" data-testid="client-notice">
       <p>
         <span className="font-semibold">{page.clientName}</span>
-        {" is asking to use your mailbox. After you connect, you'll be sent to "}
+        {" is asking to use your mailbox"}
+        {page.connection ? <> for the connection <span className="font-mono font-bold">{page.connection}</span></> : null}
+        {". After you connect, you'll be sent to "}
         <span className="font-mono font-bold">{page.redirectHost ?? "the app"}</span>.
       </p>
       <p className="mt-1 text-ink-soft">
@@ -292,14 +292,23 @@ function ClientNotice({ page }: { page: FormPage }) {
   );
 }
 
+/** Each connection serves one mailbox; a second one needs its own address. */
+function AnotherAccountNote({ page }: { page: FormPage }) {
+  const example = `${window.location.origin}/mcp/work`;
+  return (
+    <p className="mt-6 text-[14px] leading-6 text-ink-soft" data-testid="another-account">
+      Each connection uses one email address. To connect another one, add mailboxer again in {page.clientName} with a
+      named address such as <span className="font-mono text-ink">{example}</span>.
+    </p>
+  );
+}
+
 function PageFrame({ page, children }: { page: FormPage; children: React.ReactNode }) {
   const description = page.step === "email"
     ? "Enter the email address you want to connect."
     : page.step === "password"
-      ? <>Enter the password you saved for <span className="font-mono font-bold text-ink">{page.account.address}</span>.</>
-      : page.step === "new-password"
-        ? <>Enter the password for <span className="font-mono font-bold text-ink">{page.account.address}</span>. mailboxer will find its settings.</>
-        : <>Check the settings for <span className="font-mono font-bold text-ink">{page.account.address}</span>.</>;
+      ? <>Enter the password for <span className="font-mono font-bold text-ink">{page.account.address}</span>. mailboxer will find its settings.</>
+      : <>Check the settings for <span className="font-mono font-bold text-ink">{page.account.address}</span>.</>;
   return (
     <CardShell wide={page.step === "config"}>
       <ClientNotice page={page} />
@@ -529,7 +538,6 @@ function AccountForm({ page }: { page: FormPage }) {
   const { pending, onSubmit } = useSubmitOnce();
   const isCustom = page.account.preset === "custom";
   const guide = page.account.passwordGuide;
-  const defaultLabel = page.account.label || (isCustom ? page.account.address.split("@")[0] || "Email" : "iCloud");
   const hasError = page.message?.kind === "error";
   const nothingSelected = !mail && !calendar && !contacts;
   const storedOn = <>Encrypted and stored by the mailboxer at <span className="font-mono">{currentHost()}</span>.</>;
@@ -563,32 +571,12 @@ function AccountForm({ page }: { page: FormPage }) {
               autoFocus
               required
               aria-invalid={hasError || undefined}
-              hint="We'll look up your provider. If you've connected this address before, you'll only need its password."
+              hint="We'll look up your provider's settings."
             />
             <Actions pending={pending} clientName={page.clientName} primary={<PrimaryStamp value="lookup" pending={pending}>Continue</PrimaryStamp>} />
+            <AnotherAccountNote page={page} />
           </>
         ) : page.step === "password" ? (
-          <>
-            <Hidden name="address" value={page.account.address} />
-            <PasswordField
-              id="account_password"
-              name="account_password"
-              label="Password"
-              autoFocus
-              invalid={hasError}
-              hint={<>{isCustom ? "Use the password you saved for this email account." : <ApplePasswordHelp />} {storedOn}</>}
-            />
-            <Actions
-              pending={pending}
-              clientName={page.clientName}
-              primary={<PrimaryStamp value="unlock" pending={pending}>Connect account</PrimaryStamp>}
-              secondary={<SecondaryAction value="new_password" pending={pending}>Use a new password</SecondaryAction>}
-            />
-            <p className="mt-6 text-center text-[14px] text-ink-soft">
-              Not your address? <SecondaryAction value="restart" pending={pending}>Use a different email</SecondaryAction>
-            </p>
-          </>
-        ) : page.step === "new-password" ? (
           <>
             <Hidden name="address" value={page.account.address} />
             <PasswordField
@@ -627,17 +615,6 @@ function AccountForm({ page }: { page: FormPage }) {
               </Section>
 
               <Section title="Account">
-                <TextField
-                  id="label"
-                  label="Account name"
-                  name="label"
-                  type="text"
-                  maxLength={80}
-                  defaultValue={defaultLabel}
-                  placeholder="Personal"
-                  required
-                  hint="Helps your agent tell this account apart, for example Work or Personal."
-                />
                 {isCustom ? (
                   <>
                     <Hidden name="custom_fields_present" value="1" />

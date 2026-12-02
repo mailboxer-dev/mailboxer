@@ -6,12 +6,8 @@ import { z } from "zod";
 import {
   AccountError,
   commitAccountDraft,
-  deleteAccountDraft,
   findAccountDraft,
-  findAccountDraftByEmail,
-  loadAccountDraft,
   newAccountDraft,
-  saveAccountDraft,
   verifyAccountSubmission,
   type AccountDraft,
   type AccountSubmission,
@@ -26,6 +22,7 @@ import {
   type LandingPageModel,
 } from "./auth-ui";
 import { getCredentialsEncryptionSecret } from "./config";
+import { connectionNameFromResource } from "./connections";
 import { documentPageModel, isDocumentSlug, renderDocumentHtml, renderLandingHtml } from "../ui/server";
 import { DOCUMENT_SLUGS, robotsText, sitemapXml } from "./site";
 import { MailCredentialError } from "./credentials";
@@ -54,13 +51,15 @@ const STATE_COOKIE_NAME = "mcp_oauth_state";
 const OPENAI_APPS_CHALLENGE = "wsetZFtnQmQTZWCkDGGthIkRpBFDj9yOks1V3O2yPO8";
 const AUTH_SCOPES = [...RESOURCE_SCOPES, "offline_access"] as const;
 const STATE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/u;
-const THROTTLED_ACTIONS = new Set(["lookup", "unlock", "discover", "verify"]);
+const THROTTLED_ACTIONS = new Set(["discover", "verify"]);
 const ACCOUNT_LOCKED_MESSAGE = "Too many failed attempts for this account. Wait 15 minutes, then try again.";
 interface StoredAuthState {
   request: AuthRequest;
   clientName: string;
   attempts: number;
   grantedScopes?: string[];
+  /** Connection name from an `/mcp/<name>` resource, shown on the page. */
+  connection?: string;
 }
 
 export interface CredentialAuthDependencies {
@@ -85,6 +84,7 @@ const storedStateSchema = z.object({
   clientName: z.string().max(256),
   attempts: z.number().int().min(0).max(MAX_AUTH_ATTEMPTS),
   grantedScopes: z.array(z.string()).max(AUTH_SCOPES.length).optional(),
+  connection: z.string().max(32).optional(),
 });
 
 function base64UrlEncode(bytes: Uint8Array): string {
@@ -340,7 +340,6 @@ function resourceScopes(scopes: readonly string[]): string[] {
 
 interface AccountFormValues {
   preset: "icloud" | "custom";
-  label: string;
   address: string;
   enableMail: boolean;
   enableCalendar: boolean;
@@ -385,7 +384,6 @@ function accountFormValues(
       : address ? detectAccountPreset(address) : "icloud";
   return {
     preset,
-    label: firstValue(form, ["label", "account_label"]) || existing?.label || "",
     address,
     enableMail: serviceOptionsPresent ? Boolean(form?.get("enable_mail")) : existing?.capabilities.mail ?? defaults.mail,
     enableCalendar: serviceOptionsPresent ? Boolean(form?.get("enable_calendar")) : existing?.capabilities.calendar ?? defaults.calendar,
@@ -418,7 +416,6 @@ function accountFormModel(
     preset: values.preset,
     ...(passwordGuide ? { passwordGuide } : {}),
     ...(form?.get("settings_detected") === "1" ? { detected: true } : {}),
-    label: values.label,
     address: values.address,
     services: {
       mail: values.enableMail,
@@ -460,11 +457,12 @@ export function redirectDestination(redirectUri: string): string {
   }
 }
 
-function clientIdentity(stored: StoredAuthState): { clientName: string; redirectHost: string; scopes: string[] } {
+function clientIdentity(stored: StoredAuthState): { clientName: string; redirectHost: string; scopes: string[]; connection?: string } {
   return {
     clientName: stored.clientName,
     redirectHost: redirectDestination(stored.request.redirectUri),
     scopes: [...requestedScopes(stored.request)],
+    ...(stored.connection ? { connection: stored.connection } : {}),
   };
 }
 
@@ -496,32 +494,6 @@ function renderStartPage(
 function renderPasswordPage(
   state: string,
   stored: StoredAuthState,
-  account: StoredMailAccount,
-  errorMessage?: string,
-): string {
-  const accountModel = accountFormModel(undefined, account);
-  return renderAuthPage({
-    version: 1,
-    kind: "account-form",
-    title: "Welcome back",
-    ...clientIdentity(stored),
-    state,
-    target: "start",
-    step: "password",
-    account: {
-      ...accountModel,
-      label: "",
-      imap: { host: "", port: "993", tlsMode: "implicit", user: "" },
-      smtp: { host: "", port: "587", tlsMode: "starttls", user: "", sameCredentials: true },
-      dav: { calendarUrl: "", contactsUrl: "", user: "" },
-    },
-    ...(errorMessage ? { message: { kind: "error" as const, text: errorMessage } } : {}),
-  });
-}
-
-function renderNewAccountPasswordPage(
-  state: string,
-  stored: StoredAuthState,
   address: string,
   errorMessage?: string,
 ): string {
@@ -534,7 +506,7 @@ function renderNewAccountPasswordPage(
     ...clientIdentity(stored),
     state,
     target: "start",
-    step: "new-password",
+    step: "password",
     account: accountFormModel(form, undefined, {
       mail: scopes.some((scope) => scope.startsWith("mail.")),
       calendar: scopes.some((scope) => scope.startsWith("calendar.")),
@@ -547,7 +519,6 @@ function renderNewAccountPasswordPage(
 function applyDiscoveredSettings(form: URLSearchParams, settings: DiscoveredAccountSettings, password: string): void {
   const preset = detectAccountPreset(form.get("address") ?? "");
   form.set("preset", preset);
-  form.set("label", settings.providerName);
   // When the person picked services on the password step, discovery may only
   // narrow that choice, never add a service they turned off.
   const chosen = form.get("service_options_present") === "1";
@@ -636,10 +607,7 @@ async function persistAuthState(env: OAuthEnv, state: string, stored: StoredAuth
 }
 
 async function deleteWizardState(env: OAuthEnv, state: string): Promise<void> {
-  await Promise.all([
-    env.OAUTH_KV.delete(`${STATE_KEY_PREFIX}${state}`),
-    deleteAccountDraft(env, state),
-  ]);
+  await env.OAUTH_KV.delete(`${STATE_KEY_PREFIX}${state}`);
 }
 
 function accountSubmissionFromForm(form: URLSearchParams): AccountSubmission {
@@ -654,7 +622,6 @@ function accountSubmissionFromForm(form: URLSearchParams): AccountSubmission {
   const customFieldsPresent = form.get("custom_fields_present") === "1";
   return {
     preset,
-    label: firstValue(form, ["label", "account_label"]),
     address: firstValue(form, ["address", "email", "icloud_email"]),
     appPassword: firstValue(form, ["app_password", "icloud_app_password"]) || undefined,
     enableMail: serviceOptionsPresent ? form.has("enable_mail") : undefined,
@@ -675,19 +642,6 @@ function accountSubmissionFromForm(form: URLSearchParams): AccountSubmission {
     carddavUrl: firstValue(form, ["carddav_url"]) || undefined,
     davUser: firstValue(form, ["dav_user"]) || undefined,
   };
-}
-
-async function storedAccountPasswordMatches(account: StoredMailAccount, password: string): Promise<boolean> {
-  const encoder = new TextEncoder();
-  const candidate = account.preset === "icloud" ? password.trim() : password;
-  const subtle = crypto.subtle as SubtleCrypto & {
-    timingSafeEqual(a: ArrayBuffer | ArrayBufferView, b: ArrayBuffer | ArrayBufferView): boolean;
-  };
-  const [candidateDigest, storedDigest] = await Promise.all([
-    subtle.digest("SHA-256", encoder.encode(candidate)),
-    subtle.digest("SHA-256", encoder.encode(account.config.password)),
-  ]);
-  return subtle.timingSafeEqual(candidateDigest, storedDigest);
 }
 
 function automaticallyGrantedScopes(stored: StoredAuthState): string[] {
@@ -750,6 +704,8 @@ async function beginCredentialAuthorization(request: Request, env: OAuthEnv): Pr
     clientName: client.clientName?.slice(0, 256) || "MCP client",
     attempts: 0,
   };
+  const connection = connectionNameFromResource(oauthRequest.resource, new URL(request.url).origin);
+  if (connection) stored.connection = connection;
   await persistAuthState(env, state, stored);
   return htmlResponse(
     renderStartPage(state, stored),
@@ -781,7 +737,6 @@ async function completeAuthorization(
 
   const stored = asStoredState(await env.OAUTH_KV.get(`${STATE_KEY_PREFIX}${stateToken}`, "json"));
   if (!stored) {
-    await deleteAccountDraft(env, stateToken);
     return flowError(request, "Expired authorization state", 400, EXPIRED_NOTICE);
   }
   const callbackFormAction = formActionSource(stored.request.redirectUri);
@@ -822,7 +777,6 @@ async function completeAuthorization(
   const stateWithSelection: StoredAuthState = { ...stored, grantedScopes: selectedScopes };
 
   if (action === "restart") {
-    await deleteAccountDraft(env, stateToken);
     await persistAuthState(env, stateToken, stateWithSelection);
     return htmlResponse(
       renderStartPage(stateToken, stateWithSelection),
@@ -844,82 +798,15 @@ async function completeAuthorization(
     }
     const address = addressResult.data.toLowerCase();
     form.set("address", address);
-    const existingDraft = await findAccountDraftByEmail(env, address);
-    if (existingDraft) {
-      const account = existingDraft.account;
-      if (!account) throw new AccountError("The saved account could not be opened");
-      await saveAccountDraft(env, stateToken, existingDraft);
-      await persistAuthState(env, stateToken, stateWithSelection);
-      return htmlResponse(
-        renderPasswordPage(stateToken, stateWithSelection, account),
-        callbackFormAction,
-        200,
-        await stateCookieFor(request, stateToken, secret),
-      );
-    }
+    // Known and new addresses get the same next page, so this step never
+    // reveals whether an address has been connected before.
     await persistAuthState(env, stateToken, stateWithSelection);
     return htmlResponse(
-      renderNewAccountPasswordPage(stateToken, stateWithSelection, address),
+      renderPasswordPage(stateToken, stateWithSelection, address),
       callbackFormAction,
       200,
       await stateCookieFor(request, stateToken, secret),
     );
-  }
-
-  if (action === "new_password") {
-    const draft = await loadAccountDraft(env, stateToken);
-    if (!draft) return flowError(request, "Expired authorization state", 400, EXPIRED_NOTICE);
-    await deleteAccountDraft(env, stateToken);
-    return htmlResponse(
-      renderNewAccountPasswordPage(stateToken, stateWithSelection, draft.account.address),
-      callbackFormAction,
-      200,
-      await stateCookieFor(request, stateToken, secret),
-    );
-  }
-
-  if (action === "unlock") {
-    const draft = await loadAccountDraft(env, stateToken);
-    if (!draft) return flowError(request, "Expired authorization state", 400, EXPIRED_NOTICE);
-    const account = draft.account;
-    if (!account) throw new AccountError("The saved account could not be opened");
-    if (await isAccountLocked(env, account.address)) {
-      return htmlResponse(
-        renderPasswordPage(stateToken, stateWithSelection, account, ACCOUNT_LOCKED_MESSAGE),
-        callbackFormAction,
-        429,
-        await stateCookieFor(request, stateToken, secret),
-      );
-    }
-    try {
-      const password = z.string().min(1).max(256).parse(form.get("account_password") ?? "");
-      if (!await storedAccountPasswordMatches(account, password)) {
-        throw new AccountError("The saved account password did not match");
-      }
-    } catch (error) {
-      if (!isVerificationError(error)) throw error;
-      await recordAccountFailure(env, account.address);
-      const attempts = stored.attempts + 1;
-      if (attempts >= MAX_AUTH_ATTEMPTS) {
-        await deleteWizardState(env, stateToken);
-        const response = flowError(request, "Too many failed attempts. Start again.", 401, {
-          title: "Too many wrong passwords",
-          text: "For your security, this sign-in was stopped after several failed attempts. Nothing was saved.",
-        });
-        response.headers.set("Set-Cookie", clearStateCookie(request, stateToken));
-        return response;
-      }
-      const nextState = { ...stateWithSelection, attempts };
-      await persistAuthState(env, stateToken, nextState);
-      return htmlResponse(
-        renderPasswordPage(stateToken, nextState, account, "That password didn't work. Try again."),
-        callbackFormAction,
-        401,
-        await stateCookieFor(request, stateToken, secret),
-      );
-    }
-    await clearAccountFailures(env, account.address);
-    return finishAuthorization(draft);
   }
 
   if (action === "discover") {
@@ -928,7 +815,7 @@ async function completeAuthorization(
     if (!addressResult.success || !passwordResult.success) {
       const address = addressResult.success ? addressResult.data.toLowerCase() : "";
       return htmlResponse(
-        renderNewAccountPasswordPage(stateToken, stateWithSelection, address, "Enter your account password."),
+        renderPasswordPage(stateToken, stateWithSelection, address, "Enter your account password."),
         callbackFormAction,
         400,
         await stateCookieFor(request, stateToken, secret),
@@ -936,13 +823,25 @@ async function completeAuthorization(
     }
     const address = addressResult.data.toLowerCase();
     form.set("address", address);
+    if (await isAccountLocked(env, address)) {
+      return htmlResponse(
+        renderPasswordPage(stateToken, stateWithSelection, address, ACCOUNT_LOCKED_MESSAGE),
+        callbackFormAction,
+        429,
+        await stateCookieFor(request, stateToken, secret),
+      );
+    }
+    // Every sign-in discovers settings afresh, even for an address saved
+    // before. Reusing saved servers would send the typed password to whatever
+    // server the last record named, and anyone can save a record for any
+    // address on a server they control.
     try {
       const settings = await dependencies.discoverAccountSettings(address);
       applyDiscoveredSettings(form, settings, passwordResult.data);
     } catch (error) {
       if (error instanceof UnsupportedProviderError) {
         return htmlResponse(
-          renderNewAccountPasswordPage(stateToken, stateWithSelection, address, error.message),
+          renderPasswordPage(stateToken, stateWithSelection, address, error.message),
           callbackFormAction,
           400,
           await stateCookieFor(request, stateToken, secret),
@@ -952,7 +851,6 @@ async function completeAuthorization(
         logFailure("account_discovery_failed", { operation: "autoconfigure" }, error);
       }
       form.set("preset", detectAccountPreset(address));
-      form.set("label", address.split("@").at(-1) ?? "Email");
       form.set("service_options_present", "1");
       return htmlResponse(
         renderStartPage(stateToken, stateWithSelection, "We couldn't find all of your settings. Add or correct them below.", form, "config"),

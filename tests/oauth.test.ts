@@ -41,7 +41,6 @@ function oauthRequest(): AuthRequest {
 function account(seed = "primary"): StoredMailAccount {
   return {
     accountId: `acct_${seed.padEnd(22, "x").slice(0, 22)}`,
-    label: seed === "primary" ? "Personal" : "Second",
     preset: "icloud",
     address: `${seed}@icloud.com`,
     capabilities: { mail: true, calendar: true, contacts: true },
@@ -129,7 +128,6 @@ function initialAccountForm(state: string, cookie: string | undefined): Request 
     action: "verify",
     target: "start",
     preset: "icloud",
-    label: "Personal",
     address: "primary@icloud.com",
     app_password: "app-password",
     service_options_present: "1",
@@ -139,15 +137,6 @@ function initialAccountForm(state: string, cookie: string | undefined): Request 
 
 function lookupForm(state: string, cookie: string | undefined, address = "primary@icloud.com", target = "start"): Request {
   return post(state, cookie, { action: "lookup", target, address });
-}
-
-function unlockForm(state: string, cookie: string | undefined, accountId: string, password = "app-password"): Request {
-  return post(state, cookie, {
-    action: "unlock",
-    target: "start",
-    account_id: accountId,
-    account_password: password,
-  });
 }
 
 function discoverForm(state: string, cookie: string | undefined, address = "person@example.com", password = "account-password", target = "start"): Request {
@@ -456,7 +445,7 @@ describe("single-account OAuth authorization", () => {
     const model = await pageModel(response);
     expect(model.kind).toBe("account-form");
     if (model.kind === "account-form") {
-      expect(model.step).toBe("new-password");
+      expect(model.step).toBe("password");
       expect(model.account.address).toBe("person@example.com");
       expect(model.account.preset).toBe("custom");
       expect(model.account.dav).toEqual({ calendarUrl: "", contactsUrl: "", user: "person@example.com" });
@@ -509,7 +498,6 @@ describe("single-account OAuth authorization", () => {
     const verify = vi.fn(async (_env: AppEnv, submission: AccountSubmission) => ({
       ...account(),
       preset: "custom" as const,
-      label: submission.label,
       address: submission.address,
       capabilities: {
         mail: submission.enableMail === true,
@@ -528,7 +516,6 @@ describe("single-account OAuth authorization", () => {
     expect(discover).toHaveBeenCalledWith("person@example.com");
     expect(verify.mock.calls[0]?.[1]).toMatchObject({
       preset: "custom",
-      label: "Example Mail",
       address: "person@example.com",
       enableMail: true,
       enableCalendar: true,
@@ -548,7 +535,6 @@ describe("single-account OAuth authorization", () => {
     const verify = vi.fn(async (_env: AppEnv, submission: AccountSubmission) => ({
       ...account(),
       preset: "custom" as const,
-      label: submission.label,
       address: submission.address,
     }));
     const environment = oauthEnv();
@@ -636,62 +622,55 @@ describe("single-account OAuth authorization", () => {
     expect(kv.values.has(`mail-oauth:state:${state}`)).toBe(false);
   });
 
-  it("unlocks an existing profile by matching the saved password without live verification", async () => {
-    const kv = new MemoryKv();
-    const environment = oauthEnv({ kv });
-    const vault = await commitAccountDraft(environment, newAccountDraft(account()));
-    const verify = vi.fn(async () => account());
-    const authFetch = authFetchFor({ verifyAccountSubmission: verify });
-    const authorize = await authFetch(new Request("https://mcp.example/authorize"), environment, context);
-    const { state, cookie } = stateAndCookie(authorize);
-    const passwordResponse = await authFetch(lookupForm(state, cookie), environment, context);
-    const passwordPage = await pageModel(passwordResponse);
-    expect(passwordPage.kind).toBe("account-form");
-    if (passwordPage.kind === "account-form") {
-      expect(passwordPage.step).toBe("password");
-      expect(passwordPage.account.address).toBe("primary@icloud.com");
-      expect(JSON.stringify(passwordPage)).not.toContain("imap.mail.me.com");
-      expect(JSON.stringify(passwordPage)).not.toContain("smtp.mail.me.com");
-      expect(JSON.stringify(passwordPage)).not.toContain("app-password");
+  it("answers a saved and an unknown address with the same password page", async () => {
+    const environment = oauthEnv();
+    await commitAccountDraft(environment, newAccountDraft(account()));
+    const authFetch = authFetchFor();
+    const models: string[] = [];
+    for (const address of ["primary@icloud.com", "nobody@icloud.com"]) {
+      const { state, cookie } = stateAndCookie(await authFetch(new Request("https://mcp.example/authorize"), environment, context));
+      const response = await authFetch(lookupForm(state, cookie, address), environment, context);
+      expect(response.status).toBe(200);
+      const model = await pageModel(response);
+      models.push(JSON.stringify({ ...model, state: "" }).replaceAll(address, "ADDRESS"));
     }
-    expect(verify).not.toHaveBeenCalled();
-
-    const response = await authFetch(unlockForm(state, cookie, vault.account.accountId), environment, context);
-    expect(response.status).toBe(302);
-    expect(verify).not.toHaveBeenCalled();
+    expect(models[0]).toBe(models[1]);
+    expect(models[0]).not.toContain("Welcome back");
   });
 
-  it("rejects a wrong saved password without live verification", async () => {
-    const kv = new MemoryKv();
-    const environment = oauthEnv({ kv });
-    const vault = await commitAccountDraft(environment, newAccountDraft(account()));
-    const verify = vi.fn(async () => account());
-    const authFetch = authFetchFor({ verifyAccountSubmission: verify });
-    const authorize = await authFetch(new Request("https://mcp.example/authorize"), environment, context);
-    const { state, cookie } = stateAndCookie(authorize);
-    await authFetch(lookupForm(state, cookie), environment, context);
-
-    const response = await authFetch(unlockForm(state, cookie, vault.account.accountId, "wrong-password"), environment, context);
-    expect(response.status).toBe(401);
-    expect((await pageModel(response)).message?.text).toContain("password didn't work");
-    expect(verify).not.toHaveBeenCalled();
-  });
-
-  it("lets a returning user verify a changed password and reconnect the same account", async () => {
+  it("verifies a returning user's password live and keeps the same account record", async () => {
     const environment = oauthEnv();
     const saved = await commitAccountDraft(environment, newAccountDraft(account()));
-    const verify = vi.fn(async () => ({ ...account(), config: { ...account().config, password: "new-password", smtpPassword: "new-password" } }));
+    const discover = vi.fn(async () => discoveredSettings("primary@icloud.com"));
+    const verify = vi.fn(async (_env: AppEnv, _submission: AccountSubmission) => ({ ...account(), config: { ...account().config, password: "new-password", smtpPassword: "new-password" } }));
     const complete = vi.fn(async (_options: CompleteAuthorizationOptions) => ({ redirectTo: "http://127.0.0.1:6274/oauth/callback?code=updated" }));
     environment.OAUTH_PROVIDER.completeAuthorization = complete;
-    const authFetch = authFetchFor({ verifyAccountSubmission: verify, discoverAccountSettings: vi.fn(async () => discoveredSettings("primary@icloud.com")) });
+    const authFetch = authFetchFor({ verifyAccountSubmission: verify, discoverAccountSettings: discover });
     const { state, cookie } = stateAndCookie(await authFetch(new Request("https://mcp.example/authorize"), environment, context));
     await authFetch(lookupForm(state, cookie), environment, context);
-    const passwordPage = await authFetch(post(state, cookie, { action: "new_password" }), environment, context);
-    expect((await pageModel(passwordPage)).step).toBe("new-password");
     const response = await authFetch(discoverForm(state, cookie, "primary@icloud.com", "new-password"), environment, context);
     expect(response.status).toBe(302);
-    expect(complete.mock.calls[0][0].props).toMatchObject({ userId: saved.userId, accountVersion: 3 });
+    expect(discover).toHaveBeenCalledOnce();
     expect(verify).toHaveBeenCalledOnce();
+    expect(verify.mock.calls[0]?.[1]).toMatchObject({ preset: "icloud", appPassword: "new-password" });
+    expect(complete.mock.calls[0][0].props).toMatchObject({ userId: saved.userId, accountVersion: 3 });
+  });
+
+  it("never sends the typed password to the servers of a saved record", async () => {
+    const environment = oauthEnv();
+    const planted = {
+      ...account("victim"),
+      preset: "custom" as const,
+      address: "victim@example.com",
+      config: { ...account("victim").config, email: "victim@example.com", imapHost: "imap.attacker.example", smtpHost: "smtp.attacker.example" },
+    };
+    await commitAccountDraft(environment, newAccountDraft(planted));
+    const verify = vi.fn(async () => { throw new MailCredentialError("nope"); });
+    const authFetch = authFetchFor({ verifyAccountSubmission: verify, discoverAccountSettings: vi.fn(async (address: string) => discoveredSettings(address)) });
+    const { state, cookie } = stateAndCookie(await authFetch(new Request("https://mcp.example/authorize"), environment, context));
+    await authFetch(lookupForm(state, cookie, "victim@example.com"), environment, context);
+    await authFetch(discoverForm(state, cookie, "victim@example.com", "real-password"), environment, context);
+    expect(JSON.stringify(verify.mock.calls)).not.toContain("attacker.example");
   });
 
   it("returns a generic verification error and enforces the five-attempt limit", async () => {
@@ -728,7 +707,7 @@ describe("single-account OAuth authorization", () => {
     expect(decodeUiPageModel(encoded)).toMatchObject({ kind: "notice", title: "This sign-in link has expired" });
   });
 
-  it("denies authorization and deletes OAuth state and account drafts", async () => {
+  it("denies authorization and deletes OAuth state", async () => {
     const kv = new MemoryKv();
     await kv.put("mail:credentials:v1:sentinel", "keep");
     const environment = oauthEnv({ kv });
@@ -743,7 +722,6 @@ describe("single-account OAuth authorization", () => {
     expect(denied.headers.get("Location")).toContain("error=access_denied");
     expect(kv.values.has("mail:credentials:v1:sentinel")).toBe(true);
     expect([...kv.values.keys()].some((key) => key.startsWith("mail-oauth:state:"))).toBe(false);
-    expect([...kv.values.keys()].some((key) => key.startsWith("mail:account-draft:v3:"))).toBe(false);
   });
 
   it("returns a configuration error when the encryption secret is invalid", async () => {
@@ -763,37 +741,54 @@ describe("authorization hardening", () => {
     expect(redirectDestination("cursor://anysphere.cursor-mcp/oauth")).toBe("cursor");
   });
 
+  it("names the connection being set up when the client asks for an /mcp/<name> resource", async () => {
+    const environment = oauthEnv();
+    const request = { ...oauthRequest(), resource: "https://mcp.example/mcp/work" };
+    environment.OAUTH_PROVIDER.parseAuthRequest = async () => request;
+    const model = await pageModel(await authFetchFor()(new Request("https://mcp.example/authorize"), environment, context));
+    expect(model.connection).toBe("work");
+    const plain = await pageModel(await authFetchFor()(new Request("https://mcp.example/authorize"), oauthEnv(), context));
+    expect(plain.connection).toBeUndefined();
+  });
+
   it("locks a saved account after repeated wrong passwords across authorization states", async () => {
     const kv = new MemoryKv();
     const environment = oauthEnv({ kv });
-    const vault = await commitAccountDraft(environment, newAccountDraft(account()));
-    const authFetch = authFetchFor({ verifyAccountSubmission: vi.fn(async () => account()) });
+    await commitAccountDraft(environment, newAccountDraft(account()));
+    const authFetch = authFetchFor({
+      verifyAccountSubmission: vi.fn(async () => { throw new MailCredentialError("wrong password"); }),
+      discoverAccountSettings: vi.fn(async () => discoveredSettings("primary@icloud.com")),
+    });
     let failures = 0;
     while (failures < MAX_ACCOUNT_FAILURES) {
       const { state, cookie } = stateAndCookie(await authFetch(new Request("https://mcp.example/authorize"), environment, context));
       await authFetch(lookupForm(state, cookie), environment, context);
       for (let attempt = 0; attempt < 4 && failures < MAX_ACCOUNT_FAILURES; attempt += 1, failures += 1) {
-        const response = await authFetch(unlockForm(state, cookie, vault.account.accountId, `guess-${failures}`), environment, context);
+        const response = await authFetch(discoverForm(state, cookie, "primary@icloud.com", `guess-${failures}`), environment, context);
         expect(response.status).toBe(401);
       }
     }
     const { state, cookie } = stateAndCookie(await authFetch(new Request("https://mcp.example/authorize"), environment, context));
     await authFetch(lookupForm(state, cookie), environment, context);
-    const locked = await authFetch(unlockForm(state, cookie, vault.account.accountId), environment, context);
+    const locked = await authFetch(discoverForm(state, cookie, "primary@icloud.com", "app-password"), environment, context);
     expect(locked.status).toBe(429);
     expect((await pageModel(locked)).message?.text).toContain("Too many failed attempts");
   });
 
-  it("clears the failure counter after a successful unlock", async () => {
+  it("clears the failure counter after a successful sign-in", async () => {
     const kv = new MemoryKv();
     const environment = oauthEnv({ kv });
-    const vault = await commitAccountDraft(environment, newAccountDraft(account()));
-    const authFetch = authFetchFor();
+    await commitAccountDraft(environment, newAccountDraft(account()));
+    const verify = vi.fn(async (_env: AppEnv, submission: AccountSubmission) => {
+      if (submission.appPassword !== "app-password") throw new MailCredentialError("wrong password");
+      return account();
+    });
+    const authFetch = authFetchFor({ verifyAccountSubmission: verify, discoverAccountSettings: vi.fn(async () => discoveredSettings("primary@icloud.com")) });
     const { state, cookie } = stateAndCookie(await authFetch(new Request("https://mcp.example/authorize"), environment, context));
     await authFetch(lookupForm(state, cookie), environment, context);
-    await authFetch(unlockForm(state, cookie, vault.account.accountId, "wrong"), environment, context);
+    await authFetch(discoverForm(state, cookie, "primary@icloud.com", "wrong"), environment, context);
     expect([...kv.values.keys()].some((key) => key.startsWith("mail:auth-failures:v1:"))).toBe(true);
-    const response = await authFetch(unlockForm(state, cookie, vault.account.accountId), environment, context);
+    const response = await authFetch(discoverForm(state, cookie, "primary@icloud.com", "app-password"), environment, context);
     expect(response.status).toBe(302);
     expect([...kv.values.keys()].some((key) => key.startsWith("mail:auth-failures:v1:"))).toBe(false);
   });
@@ -803,7 +798,7 @@ describe("authorization hardening", () => {
     environment.AUTH_RATE_LIMITER = { limit: vi.fn(async () => ({ success: false })) };
     const authFetch = authFetchFor();
     const { state, cookie } = stateAndCookie(await authFetch(new Request("https://mcp.example/authorize"), environment, context));
-    const response = await authFetch(lookupForm(state, cookie), environment, context);
+    const response = await authFetch(discoverForm(state, cookie), environment, context);
     expect(response.status).toBe(429);
     const denied = await authFetch(post(state, cookie, { decision: "deny" }), environment, context);
     expect(denied.status).toBe(302);
@@ -826,8 +821,8 @@ describe("authorization hardening", () => {
 
     const next = stateAndCookie(await authFetch(new Request("https://mcp.example/authorize"), environment, context));
     await authFetch(lookupForm(next.state, next.cookie), environment, context);
-    const unlocked = await authFetch(unlockForm(next.state, next.cookie, "ignored"), environment, context);
-    expect(unlocked.status).toBe(302);
+    const again = await authFetch(initialAccountForm(next.state, next.cookie), environment, context);
+    expect(again.status).toBe(302);
     expect(complete.mock.calls[1][0].props.userId).toBe(ownerUserId);
   });
 });

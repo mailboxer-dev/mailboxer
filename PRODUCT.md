@@ -35,7 +35,7 @@ mailboxer is an always-on MCP server that connects one email account per connect
 - OAuth scopes: `mail.read`, `mail.write`, `calendar.read`, `calendar.write`, `contacts.read`, `contacts.write`. The agent can send, move and delete mail and edit calendar items and contacts. Copy must never imply read-only access.
 - Credentials are encrypted with the instance's key before being stored in Cloudflare KV.
 - Sign-in attempts are limited; authorization state expires.
-- One account per MCP connection.
+- One account per MCP connection. Extra accounts use named addresses such as `/mcp/work`.
 
 ## Brand Commitments
 
