@@ -5,7 +5,7 @@ import {
   parseImapValues,
   type ImapValue,
 } from "./codec";
-import { decodeEncodedWords, decodeMimeParameters } from "../encoded-words";
+import { decodeWords } from "postal-mime";
 import type { AddressInfo, AttachmentPart, Mailbox, MessageMetadata } from "../types";
 
 /** A text/plain or text/html body leaf found in BODYSTRUCTURE. */
@@ -21,9 +21,64 @@ function stringValue(value: ImapValue | undefined): string | null {
   return asString(value);
 }
 
+/** Decodes RFC 2047 encoded-words (`=?UTF-8?Q?...?=`) found in ENVELOPE and BODYSTRUCTURE strings. */
 function headerText(value: ImapValue | undefined): string | null {
-  const text = asString(value);
-  return text === null ? null : decodeEncodedWords(text);
+  const text = stringValue(value);
+  if (text === null || !text.includes("=?")) return text;
+  try {
+    return decodeWords(text);
+  } catch {
+    return text;
+  }
+}
+
+function decodeRfc2231(value: string): string {
+  const match = value.match(/^([^']*)'[^']*'(.*)$/u);
+  const charset = match?.[1] || "utf-8";
+  const encoded = match ? match[2] : value;
+  const bytes: number[] = [];
+  for (let index = 0; index < encoded.length; index += 1) {
+    const hex = encoded.slice(index + 1, index + 3);
+    if (encoded[index] === "%" && /^[0-9a-f]{2}$/iu.test(hex)) {
+      bytes.push(Number.parseInt(hex, 16));
+      index += 2;
+    } else {
+      bytes.push(...new TextEncoder().encode(encoded[index]));
+    }
+  }
+  try {
+    return new TextDecoder(charset).decode(Uint8Array.from(bytes));
+  } catch {
+    return new TextDecoder().decode(Uint8Array.from(bytes));
+  }
+}
+
+/**
+ * Reads a MIME parameter, honouring RFC 2231 extended (`NAME*`) and continued
+ * (`NAME*0*`, `NAME*1`, ...) forms before falling back to the plain value.
+ */
+function mimeParameter(parameters: Map<string, string>, name: string): string | null {
+  const extended = parameters.get(`${name}*`);
+  if (extended !== undefined) return decodeRfc2231(extended);
+  const sections: Array<{ index: number; value: string; encoded: boolean }> = [];
+  for (const [key, value] of parameters) {
+    const section = key.match(/^(.+)\*(\d+)(\*)?$/u);
+    if (section && section[1] === name) sections.push({ index: Number(section[2]), value, encoded: Boolean(section[3]) });
+  }
+  if (sections.length) {
+    sections.sort((left, right) => left.index - right.index);
+    if (sections.some((section) => section.encoded)) {
+      // Only the first encoded section carries the charset'language' prefix.
+      const [first, ...rest] = sections;
+      const percent = (section: { value: string; encoded: boolean }): string => section.encoded
+        ? section.value
+        : encodeURIComponent(section.value);
+      return decodeRfc2231(`${first.encoded ? first.value : `utf-8''${percent(first)}`}${rest.map(percent).join("")}`);
+    }
+    return sections.map((section) => section.value).join("");
+  }
+  const plain = parameters.get(name);
+  return plain === undefined ? null : headerText(plain);
 }
 
 function parseAddressList(value: ImapValue | undefined): AddressInfo[] {
@@ -42,13 +97,13 @@ function parseAddressList(value: ImapValue | undefined): AddressInfo[] {
 
 function parameterMap(value: ImapValue | undefined): Map<string, string> {
   const parameters = asList(value);
-  const entries: Array<[string, string]> = [];
+  const result = new Map<string, string>();
   for (let index = 0; index + 1 < parameters.length; index += 2) {
     const key = stringValue(parameters[index]);
     const parameter = stringValue(parameters[index + 1]);
-    if (key && parameter !== null) entries.push([key, parameter]);
+    if (key && parameter !== null) result.set(key.toUpperCase(), parameter);
   }
-  return decodeMimeParameters(entries);
+  return result;
 }
 
 function dispositionInfo(node: ImapValue[]): { type: string | null; parameters: Map<string, string> } {
@@ -85,8 +140,8 @@ function collectAttachmentParts(
   const parameters = parameterMap(list[2]);
   const disposition = dispositionInfo(list);
   const filename =
-    disposition.parameters.get("FILENAME") ??
-    parameters.get("NAME") ??
+    mimeParameter(disposition.parameters, "FILENAME") ??
+    mimeParameter(parameters, "NAME") ??
     null;
   const mimeType = `${type}/${subtype}`;
   const sizeText = stringValue(list[6]);
@@ -131,34 +186,6 @@ export function parseBodyStructure(value: ImapValue | undefined): { attachments:
   return { attachments, textParts };
 }
 
-function quoteLiteral(bytes: Uint8Array): string {
-  const text = new TextDecoder().decode(bytes);
-  return `"${text.replace(/[\\"]/gu, "\\$&")}"`;
-}
-
-/**
- * Re-inlines IMAP literals ({n} followed by n raw bytes) into the response
- * text as quoted strings, so a subject, display name, or filename that the
- * server sent as a literal is parsed in place instead of shifting fields.
- */
-export function inlineLiterals(lines: string[], literals: Uint8Array[]): string[] {
-  let literalIndex = 0;
-  const output: string[] = [];
-  let pending = "";
-  for (const line of lines) {
-    const marker = line.match(/\{(\d+)\+?\}$/u);
-    if (marker && literalIndex < literals.length) {
-      pending += line.slice(0, -marker[0].length) + quoteLiteral(literals[literalIndex]);
-      literalIndex += 1;
-      continue;
-    }
-    output.push(pending + line);
-    pending = "";
-  }
-  if (pending) output.push(pending);
-  return output;
-}
-
 export function parseListLine(line: string): Mailbox | null {
   const marker = line.match(/^\*\s+(?:LIST|LSUB)\s+([\s\S]+)$/iu);
   if (!marker) return null;
@@ -190,8 +217,29 @@ function valueMap(value: ImapValue | undefined): Map<string, ImapValue> {
   return map;
 }
 
-export function parseFetchMetadata(lines: string[], literals: Uint8Array[] = []): MessageMetadata | null {
-  return parseFetchStructure(lines, literals)?.metadata ?? null;
+function quoteLiteral(bytes: Uint8Array): string {
+  const text = new TextDecoder().decode(bytes);
+  return `"${text.replace(/\\/gu, "\\\\").replace(/"/gu, '\\"')}"`;
+}
+
+/**
+ * Servers send ENVELOPE strings containing quotes, 8-bit bytes or line breaks
+ * as `{N}` literals. The IMAP reader keeps literal bytes apart from the lines,
+ * so splice them back in as quoted strings before parsing.
+ */
+export function inlineLiterals(lines: string[], literals: Uint8Array[]): string[] {
+  let literalIndex = 0;
+  return lines.map((line) => {
+    const marker = line.match(/\{(\d+)\+?\}$/u);
+    const literal = marker ? literals[literalIndex] : undefined;
+    if (!marker || !literal) return line;
+    literalIndex += 1;
+    return `${line.slice(0, marker.index)}${quoteLiteral(literal)}`;
+  });
+}
+
+export function parseFetchMetadata(rawLines: string[], literals: Uint8Array[] = []): MessageMetadata | null {
+  return parseFetchStructure(rawLines, literals)?.metadata ?? null;
 }
 
 export function parseFetchStructure(

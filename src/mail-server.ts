@@ -450,13 +450,15 @@ export function createMailServer(env: AppEnv, props: MailAuthProps): McpServer {
           const sentMailbox = await withImapConfig(config, (imap) => imap.appendToSent(composed.raw));
           return textResult({ delivery: "sent", sentSaved: true, sentMailbox, messageId: composed.messageId, account: selected.summary });
         } catch (error) {
+          // The message was delivered; only the Sent copy failed. Reporting this
+          // as a tool error makes agents retry and send duplicate emails.
           return textResult({
             delivery: "sent",
             sentSaved: false,
             sentSaveError: publicError(error),
             messageId: composed.messageId,
             account: selected.summary,
-          }, true);
+          });
         }
       } catch (error) {
         return textResult({ error: publicError(error) }, true);

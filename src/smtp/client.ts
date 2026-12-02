@@ -145,6 +145,8 @@ export class SmtpClient {
   }
 
   private expect(reply: SmtpReply, expected: number, operation: string): void {
+    // RFC 5321 §3.4: 251 "User not local; will forward" accepts the recipient like 250.
+    if (expected === 250 && reply.code === 251) return;
     if (reply.code !== expected) throw new SmtpProtocolError(`${operation} failed with SMTP ${reply.code}`);
   }
 

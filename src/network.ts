@@ -42,8 +42,9 @@ export class SocketConnection {
   }
 
   async readLine(maxBytes = 256 * 1024): Promise<string> {
+    let scanned = 0;
     while (true) {
-      const newline = this.buffer.indexOf(0x0a);
+      const newline = this.buffer.indexOf(0x0a, scanned);
       if (newline >= 0) {
         const line = this.buffer.slice(0, newline);
         this.buffer = this.buffer.slice(newline + 1);
@@ -51,6 +52,7 @@ export class SocketConnection {
         return new TextDecoder().decode(withoutCr);
       }
       if (this.buffer.length > maxBytes) throw new Error("Protocol line exceeds the safety limit");
+      scanned = this.buffer.length;
       await this.pull();
     }
   }

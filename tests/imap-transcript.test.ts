@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { imapSocketOptions, ImapClient } from "../src/imap/client";
 import type { MailConfig } from "../src/types";
-import { mixedChunks, TranscriptSocket } from "./helpers/transcript-socket";
+import { mixedChunks, textChunks, TranscriptSocket } from "./helpers/transcript-socket";
 
 const config = {
   email: "owner@icloud.com",
@@ -18,6 +18,25 @@ const config = {
 } as MailConfig;
 
 describe("transcript-backed IMAP socket", () => {
+  it("reads UID SEARCH results for mailboxes with more than 40k messages", async () => {
+    const uids = Array.from({ length: 60_000 }, (_, index) => 1_000_000 + index);
+    const socket = new TranscriptSocket(mixedChunks(
+      "* OK IMAP ready\r\n",
+      "A0001 OK LOGIN completed\r\n",
+      "* CAPABILITY IMAP4rev1\r\nA0002 OK CAPABILITY completed\r\n",
+      "* 60000 EXISTS\r\nA0003 OK EXAMINE completed\r\n",
+      ...textChunks(`* SEARCH ${uids.join(" ")}\r\nA0004 OK SEARCH completed\r\n`, 16 * 1024),
+    ));
+    const client = await ImapClient.open(config, async () => socket);
+    try {
+      const result = await client.search("INBOX", {});
+      expect(result).toHaveLength(uids.length);
+      expect(result.at(-1)).toBe(uids.at(-1));
+    } finally {
+      client.close();
+    }
+  });
+
   it("handles tagged commands, mailbox parsing, UID search, and literals", async () => {
     const rawMessage = "Subject: x\r\n\r\nHi\r\n";
     const socket = new TranscriptSocket(mixedChunks(
