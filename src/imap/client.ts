@@ -23,7 +23,7 @@ import {
   type MessageMetadata,
 } from "../types";
 import type { MailConfig } from "../types";
-import { SocketConnection, withTimeout, type SocketLike } from "../network";
+import { ServerRefusedError, SocketConnection, withTimeout, type SocketLike } from "../network";
 import { compileSearch, type SearchFilters } from "./search";
 import { protocolCommandName, withSpan } from "../tracing";
 
@@ -170,7 +170,18 @@ export class ImapClient {
   }
 
   private async initialize(): Promise<void> {
-    const greeting = await withTimeout(this.connection.readLine(), IMAP_TIMEOUT_MS, "IMAP greeting");
+    let greeting: string;
+    try {
+      greeting = await withTimeout(this.connection.readLine(), IMAP_TIMEOUT_MS, "IMAP greeting");
+    } catch (error) {
+      if (error instanceof Error && error.message === "Remote socket closed") {
+        throw new ServerRefusedError("IMAP server closed the connection before its greeting");
+      }
+      throw error;
+    }
+    if (/^\*\s+BYE\b/iu.test(greeting)) {
+      throw new ServerRefusedError(`IMAP server refused the connection: ${greeting.slice(0, 160)}`);
+    }
     if (!/^\*\s+(?:OK|PREAUTH)\b/iu.test(greeting)) {
       throw new ImapProtocolError("IMAP server did not provide an OK greeting");
     }

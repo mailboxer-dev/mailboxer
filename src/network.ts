@@ -7,6 +7,19 @@ export interface SocketLike {
   closed?: Promise<unknown>;
 }
 
+/**
+ * The mail server turned the connection away before any sign-in: an SMTP 421
+ * or 554 greeting, an IMAP BYE greeting, or a socket closed before the
+ * greeting. Credentials were never checked. Providers do this when they
+ * block the connecting IP range, which can include Cloudflare's.
+ */
+export class ServerRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ServerRefusedError";
+  }
+}
+
 function appendBytes(left: Uint8Array<ArrayBufferLike>, right: Uint8Array<ArrayBufferLike>): Uint8Array<ArrayBufferLike> {
   const merged = new Uint8Array(left.length + right.length);
   merged.set(left);

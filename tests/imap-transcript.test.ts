@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { imapSocketOptions, ImapClient } from "../src/imap/client";
+import { ServerRefusedError } from "../src/network";
 import type { MailConfig } from "../src/types";
 import { mixedChunks, textChunks, TranscriptSocket } from "./helpers/transcript-socket";
 
@@ -150,6 +151,16 @@ describe("transcript-backed IMAP socket", () => {
     } finally {
       client.close();
     }
+  });
+
+  it("reports a socket closed before the greeting as a refused connection", async () => {
+    const socket = new TranscriptSocket([]);
+    await expect(ImapClient.open(config, async () => socket)).rejects.toBeInstanceOf(ServerRefusedError);
+  });
+
+  it("reports a BYE greeting as a refused connection", async () => {
+    const socket = new TranscriptSocket(textChunks("* BYE Connection refused\r\n"));
+    await expect(ImapClient.open(config, async () => socket)).rejects.toBeInstanceOf(ServerRefusedError);
   });
 
   it("uses implicit TLS for the iCloud IMAP port", () => {

@@ -6,7 +6,7 @@ import {
   type ComposeInput,
   validateAddress,
 } from "../mime";
-import { SocketConnection, withTimeout, type SocketLike } from "../network";
+import { ServerRefusedError, SocketConnection, withTimeout, type SocketLike } from "../network";
 import type { MailConfig } from "../types";
 import { containsAsciiControl } from "../security";
 import { protocolCommandName, withSpan } from "../tracing";
@@ -116,7 +116,15 @@ export class SmtpClient {
         const socket = await connector(config);
         const client = new SmtpClient(new SocketConnection(socket), config);
         try {
-          const greeting = await client.readReply();
+          const greeting = await client.readReply().catch((error: unknown) => {
+            if (error instanceof Error && error.message === "Remote socket closed") {
+              throw new ServerRefusedError("SMTP server closed the connection before its greeting");
+            }
+            throw error;
+          });
+          if (greeting.code === 421 || greeting.code === 554) {
+            throw new ServerRefusedError(`SMTP server refused the connection with ${greeting.code}: ${greeting.lines.join(" ").slice(0, 160)}`);
+          }
           client.expect(greeting, 220, "SMTP greeting");
           client.capabilities = await client.ehlo();
           span.setAttribute("mail.smtp.capability_count", client.capabilities.size);

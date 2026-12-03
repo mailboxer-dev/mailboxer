@@ -6,6 +6,7 @@ import { DavClient } from "./dav/client";
 import { logFailure } from "./diagnostics";
 import { ImapClient } from "./imap/client";
 import { SmtpClient } from "./smtp/client";
+import { ServerRefusedError } from "./network";
 import { customDavConfig, ICLOUD_DAV_CONFIG } from "./providers";
 import type { DiscoveredMailSettings } from "./discovery/types";
 import type {
@@ -116,9 +117,13 @@ export interface VerifyAccountDependencies {
 }
 
 export class AccountError extends Error {
-  constructor(message: string) {
+  /** The mail server turned mailboxer away before sign-in, so the password was never checked. */
+  readonly refusedByServer: boolean;
+
+  constructor(message: string, options: { refusedByServer?: boolean } = {}) {
     super(message);
     this.name = "AccountError";
+    this.refusedByServer = options.refusedByServer ?? false;
   }
 }
 
@@ -308,7 +313,8 @@ async function verifyConfig(
       calendar: "calendar",
       contacts: "contacts",
     };
-    throw new AccountError(`We couldn't connect ${failed.map((service) => labels[service]).join(", ")}`);
+    const refusedByServer = results.some((result) => result.status === "rejected" && result.reason instanceof ServerRefusedError);
+    throw new AccountError(`We couldn't connect ${failed.map((service) => labels[service]).join(", ")}`, { refusedByServer });
   }
 }
 

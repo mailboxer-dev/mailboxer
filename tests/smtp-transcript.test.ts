@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SMTP_SOCKET_OPTIONS, smtpSocketOptions, SmtpClient } from "../src/smtp/client";
+import { ServerRefusedError } from "../src/network";
 import type { MailConfig } from "../src/types";
 import { mixedChunks, TranscriptSocket } from "./helpers/transcript-socket";
 
@@ -54,6 +55,13 @@ describe("transcript-backed SMTP socket", () => {
       await client.quit();
       client.close();
     }
+  });
+
+  it("reports a 421 greeting as a refused connection, with the server's text", async () => {
+    const socket = new TranscriptSocket(mixedChunks("421 Service not available\r\n"));
+    const error = await SmtpClient.open(config, async () => socket).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ServerRefusedError);
+    expect((error as Error).message).toContain("421: Service not available");
   });
 
   it("accepts 251 forwarded-recipient replies", async () => {
