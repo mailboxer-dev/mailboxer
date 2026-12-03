@@ -665,6 +665,9 @@ function isVerificationError(error: unknown): boolean {
 
 function verificationFailureMessage(error?: unknown): string {
   if (error instanceof AccountError && error.message.startsWith("We couldn't connect ")) {
+    if (error.refusedByServer) {
+      return `${error.message}. The mail server turned mailboxer away before sign-in, so your password wasn't checked. Some providers block cloud servers: ask their support to allow connections from mailboxer.`;
+    }
     return `${error.message}. Check those settings or turn off that service.`;
   }
   return "We couldn't sign in. Check the details and try again.";

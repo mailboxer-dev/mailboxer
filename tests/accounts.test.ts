@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { ServerRefusedError } from "../src/network";
 import {
+  AccountError,
   commitAccountDraft,
   findAccountDraft,
   findAccountDraftByEmail,
@@ -189,6 +191,28 @@ describe("single-account storage", () => {
     expect(imapOpen).toHaveBeenCalledOnce();
     expect(smtpOpen).toHaveBeenCalledOnce();
     expect(davVerify).toHaveBeenCalledTimes(2);
+  });
+
+  it("flags a failure as refused when the server turned mailboxer away before sign-in", async () => {
+    const imapOpen = vi.fn(async () => { throw new ServerRefusedError("IMAP server closed the connection before its greeting"); });
+    const smtpOpen = vi.fn(async () => { throw new ServerRefusedError("SMTP server refused the connection with 421"); });
+    const error = await verifyAccountSubmission(env(), {
+      preset: "custom",
+      address: "me@example.com",
+      enableMail: true,
+      imapHost: "imap.example.com",
+      imapPort: 993,
+      imapTlsMode: "implicit",
+      imapUser: "me@example.com",
+      imapPassword: "password",
+      smtpHost: "smtp.example.com",
+      smtpPort: 465,
+      smtpTlsMode: "implicit",
+      sameSmtpCredentials: true,
+    }, { imapOpen, smtpOpen }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AccountError);
+    expect((error as AccountError).message).toBe("We couldn't connect incoming mail, outgoing mail");
+    expect((error as AccountError).refusedByServer).toBe(true);
   });
 
   it("returns no draft for an unknown email", async () => {

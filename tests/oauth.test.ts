@@ -609,6 +609,26 @@ describe("single-account OAuth authorization", () => {
     expect(verify.mock.calls[0]?.[1]).toMatchObject({ enableMail: true, enableCalendar: false, enableContacts: false });
   });
 
+  it("says the server refused the connection when it turned mailboxer away before sign-in", async () => {
+    const environment = oauthEnv();
+    const authFetch = authFetchFor({
+      discoverAccountSettings: vi.fn(async (address: string) => discoveredSettings(address)),
+      verifyAccountSubmission: vi.fn(async () => {
+        throw new AccountError("We couldn't connect incoming mail, outgoing mail", { refusedByServer: true });
+      }),
+    });
+    const authorize = await authFetch(new Request("https://mcp.example/authorize"), environment, context);
+    const { state, cookie } = stateAndCookie(authorize);
+    await authFetch(lookupForm(state, cookie, "person@example.com"), environment, context);
+
+    const model = await pageModel(await authFetch(discoverForm(state, cookie), environment, context));
+    expect(model.kind).toBe("account-form");
+    if (model.kind === "account-form") {
+      expect(model.message?.text).toContain("incoming mail, outgoing mail");
+      expect(model.message?.text).toContain("password wasn't checked");
+    }
+  });
+
   it("shows discovered settings after verification fails without returning the password", async () => {
     const environment = oauthEnv();
     const authFetch = authFetchFor({
