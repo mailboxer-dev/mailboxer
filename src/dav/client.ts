@@ -26,6 +26,8 @@ export const MAX_DAV_RESPONSE_BYTES = 4 * 1024 * 1024;
 export const MAX_DAV_REQUEST_BYTES = 256 * 1024;
 
 const MAX_REDIRECTS = 4;
+/** Upper bound for one DAV round trip (headers and body), so a stalled server cannot hold a tool call open. */
+export const DAV_REQUEST_TIMEOUT_MS = 30_000;
 const MAX_XML_NODES = 20_000;
 const DAV_NS = "DAV:";
 const CALDAV_NS = "urn:ietf:params:xml:ns:caldav";
@@ -437,13 +439,16 @@ export class DavClient {
   private readonly authHeader: string;
   private readonly fetcher: DavFetcher;
   private readonly config: DavConfig;
+  private readonly timeoutMs: number;
   private readonly discovery = new Map<DavService, { rootUrl: string; homeUrl: string }>();
 
   constructor(
     credentials: Pick<MailConfig, "email" | "password">,
     config: DavConfig = ICLOUD_DAV_CONFIG,
     fetcher: DavFetcher = defaultDavFetcher,
+    timeoutMs: number = DAV_REQUEST_TIMEOUT_MS,
   ) {
+    this.timeoutMs = timeoutMs;
     this.authHeader = `Basic ${base64(config.username ?? credentials.email, credentials.password)}`;
     this.config = config;
     this.fetcher = fetcher;
@@ -492,6 +497,7 @@ export class DavClient {
     return withSpan("dav.request", { "dav.service": service, "dav.method": method }, async (span) => {
       let redirects = 0;
       const bodyBytes = options.body === undefined ? 0 : new TextEncoder().encode(options.body).byteLength;
+      const signal = AbortSignal.timeout(this.timeoutMs);
       try {
         let url = this.assertUrl(target, service);
         if (bodyBytes > MAX_DAV_REQUEST_BYTES) throw new DavPayloadTooLargeError("The DAV request body is too large");
@@ -509,6 +515,7 @@ export class DavClient {
             body: options.body,
             cache: "no-store",
             redirect: "manual",
+            signal,
           });
           span.setAttribute("dav.http_status", response.status);
           if (response.status >= 300 && response.status < 400) {
@@ -552,7 +559,10 @@ export class DavClient {
           span.setAttribute("dav.response_bytes", body.byteLength);
           return { url: url.toString(), status: response.status, headers: response.headers, body };
         }
-      } catch (error) {
+      } catch (caught) {
+        const error = signal.aborted
+          ? new DavProtocolError("The DAV service did not respond in time", 504)
+          : caught;
         annotateSpanFailure(span, error);
         logFailure(
           "dav_request_failed",

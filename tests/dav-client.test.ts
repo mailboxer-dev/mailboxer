@@ -6,6 +6,7 @@ import {
   DavNotFoundError,
   DavPayloadTooLargeError,
   DavPermissionError,
+  DavProtocolError,
   MAX_DAV_REQUEST_BYTES,
   type DavFetcher,
 } from "../src/dav/client";
@@ -380,5 +381,20 @@ describe("DAV status and response bounds", () => {
     const client = new DavClient(credentials, caldavConfig, fetcher);
     await expect(client.getCalendarItem("https://caldav.icloud.com/event.ics")).rejects.toBeInstanceOf(DavNotFoundError);
     expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("gives up on a DAV server that never answers instead of holding the tool call open", async () => {
+    const fetcher: DavFetcher = (_input, init) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    });
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const client = new DavClient(credentials, caldavConfig, fetcher, 20);
+      const failure = client.getCalendarItem("https://caldav.icloud.com/event.ics");
+      await expect(failure).rejects.toBeInstanceOf(DavProtocolError);
+      await expect(failure).rejects.toMatchObject({ status: 504, message: "The DAV service did not respond in time" });
+    } finally {
+      quiet.mockRestore();
+    }
   });
 });
