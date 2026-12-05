@@ -1,5 +1,6 @@
 import {
   AuthorizationError,
+  CimdFetchError,
   type AuthRequest,
 } from "@cloudflare/workers-oauth-provider";
 import { z } from "zod";
@@ -693,7 +694,20 @@ async function beginCredentialAuthorization(request: Request, env: OAuthEnv): Pr
     );
   }
 
-  const client = await env.OAUTH_PROVIDER.lookupClient(oauthRequest.clientId);
+  let client: Awaited<ReturnType<OAuthEnv["OAUTH_PROVIDER"]["lookupClient"]>>;
+  try {
+    client = await env.OAUTH_PROVIDER.lookupClient(oauthRequest.clientId);
+  } catch (error) {
+    // A client ID that is a metadata URL the client's own server won't serve is the
+    // client's fault, not ours: answer 400 rather than a 5xx outage signal.
+    if (!(error instanceof CimdFetchError)) throw error;
+    logFailure("oauth_client_metadata_unavailable", { method: request.method, path: "/authorize" }, error);
+    return flowError(request, "Client metadata document could not be fetched", 400, {
+      title: "This app's sign-in details are unavailable",
+      text: "The app that sent you here publishes its identity at an address mailboxer couldn't read. Nothing was saved.",
+      next: "Try again later, or contact the app's developer.",
+    });
+  }
   if (!client) return flowError(request, "Unknown OAuth client", 400, { title: "This sign-in link isn't valid", text: "The app that sent you here built a link mailboxer can't use. Nothing was saved." });
   if (oauthRequest.responseType !== "code") return flowError(request, "Only authorization code flow is supported", 400, { title: "This sign-in link isn't valid", text: "The app that sent you here built a link mailboxer can't use. Nothing was saved." });
   if (oauthRequest.codeChallengeMethod !== "S256" || !oauthRequest.codeChallenge) {

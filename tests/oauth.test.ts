@@ -1,4 +1,4 @@
-import type { AuthRequest, CompleteAuthorizationOptions, OAuthHelpers } from "@cloudflare/workers-oauth-provider";
+import { CimdFetchError, type AuthRequest, type CompleteAuthorizationOptions, type OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import { describe, expect, it, vi } from "vitest";
 import { AccountError, commitAccountDraft, newAccountDraft, type AccountSubmission } from "../src/accounts";
 import { createCredentialAuthHandler, redirectDestination, type CredentialAuthDependencies } from "../src/auth";
@@ -759,6 +759,31 @@ describe("single-account OAuth authorization", () => {
     const body = await response.text();
     const encoded = /data-page="([A-Za-z0-9_-]+)"/u.exec(body)?.[1] ?? "";
     expect(decodeUiPageModel(encoded)).toMatchObject({ kind: "notice", title: "This sign-in link has expired" });
+  });
+
+  it("answers 400, not 502, when a client's metadata document cannot be fetched", async () => {
+    const environment = oauthEnv();
+    const clientId = "https://client.example/.well-known/client.json";
+    environment.OAUTH_PROVIDER.lookupClient = async () => {
+      throw new CimdFetchError(clientId, new Error("Failed to fetch client metadata: HTTP 403"));
+    };
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const json = await authFetchFor()(new Request("https://mcp.example/authorize"), environment, context);
+      expect(json.status).toBe(400);
+      expect(await json.json()).toEqual({ error: "Client metadata document could not be fetched" });
+
+      const page = await authFetchFor()(
+        new Request("https://mcp.example/authorize", { headers: { Accept: "text/html" } }),
+        environment,
+        context,
+      );
+      expect(page.status).toBe(400);
+      const encoded = /data-page="([A-Za-z0-9_-]+)"/u.exec(await page.text())?.[1] ?? "";
+      expect(decodeUiPageModel(encoded)).toMatchObject({ kind: "notice", title: "This app's sign-in details are unavailable" });
+    } finally {
+      quiet.mockRestore();
+    }
   });
 
   it("denies authorization and deletes OAuth state", async () => {
