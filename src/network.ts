@@ -131,3 +131,31 @@ export async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, lab
     if (timeoutId !== undefined) clearTimeout(timeoutId);
   }
 }
+
+/** How long to wait for a mail server to accept the TCP (and TLS) connection. */
+export const SOCKET_CONNECT_TIMEOUT_MS = 10_000;
+
+/**
+ * Wait for a freshly created socket to open, but no longer than `timeoutMs`.
+ * Without this, a server that never answers leaves the call hanging until the
+ * runtime gives up (about 20 seconds), and the caller only sees a generic error.
+ * On failure the socket is closed and the error from `fail` is thrown instead.
+ */
+export async function awaitSocketOpened(
+  socket: SocketLike,
+  fail: () => Error,
+  timeoutMs = SOCKET_CONNECT_TIMEOUT_MS,
+): Promise<SocketLike> {
+  if (!socket.opened) return socket;
+  try {
+    await withTimeout(socket.opened, timeoutMs, "Socket connect");
+    return socket;
+  } catch {
+    try {
+      socket.close();
+    } catch {
+      // Already closed.
+    }
+    throw fail();
+  }
+}

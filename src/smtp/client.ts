@@ -6,7 +6,7 @@ import {
   type ComposeInput,
   validateAddress,
 } from "../mime";
-import { SocketConnection, withTimeout, type SocketLike } from "../network";
+import { SocketConnection, awaitSocketOpened, withTimeout, type SocketLike } from "../network";
 import type { MailConfig } from "../types";
 import { containsAsciiControl } from "../security";
 import { protocolCommandName, withSpan } from "../tracing";
@@ -61,8 +61,10 @@ async function defaultConnector(config: MailConfig): Promise<SocketLike> {
     { hostname: config.smtpHost, port: config.smtpPort },
     smtpSocketOptions(config),
   );
-  if (socket.opened) await socket.opened;
-  return socket;
+  return awaitSocketOpened(
+    socket,
+    () => new SmtpProtocolError(`Could not reach the SMTP server ${config.smtpHost}:${config.smtpPort}`),
+  );
 }
 
 interface SmtpReply {

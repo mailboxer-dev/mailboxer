@@ -23,7 +23,7 @@ import {
   type MessageMetadata,
 } from "../types";
 import type { MailConfig } from "../types";
-import { SocketConnection, withTimeout, type SocketLike } from "../network";
+import { SocketConnection, awaitSocketOpened, withTimeout, type SocketLike } from "../network";
 import { compileSearch, type SearchFilters } from "./search";
 import { protocolCommandName, withSpan } from "../tracing";
 
@@ -103,8 +103,10 @@ async function defaultConnector(config: MailConfig): Promise<SocketLike> {
     { hostname: config.imapHost, port: config.imapPort },
     imapSocketOptions(config),
   );
-  if (socket.opened) await socket.opened;
-  return socket;
+  return awaitSocketOpened(
+    socket,
+    () => new ImapProtocolError(`Could not reach the IMAP server ${config.imapHost}:${config.imapPort}`),
+  );
 }
 
 function statusFromLine(line: string, tag: string): ImapResponse["status"] {
